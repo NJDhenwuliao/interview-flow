@@ -1,0 +1,95 @@
+# InterviewFlow 数据库运行说明
+
+> 2026-09-16 状态更新：仓库新增 `0006_private_workspace`，本轮尚未执行到真实数据库。历史本机记录为 head 0005、40 表；执行 0006 后应为41表。业务启动请以 [README.md](README.md) 为准；本文件下面的创建命令会升级到仓库最新 head，而不是停在历史版本。
+
+## 当前落地范围
+
+本机数据库：`localhost:5432`，数据库名严格保留大小写 `InterviewFlow`，UTF-8。
+历史验证环境：PostgreSQL 18.3、pgvector 0.8.5、Python 3.13.5。当前已实现 Redis 限流/健康检查代码；本轮未做真实 Redis 联调。
+
+按照根目录 `SQL_Desgin.md` 第 21 节分阶段实施，本次已建 **40 张 app 业务表**，以及 `public.alembic_version` 迁移记录表：
+
+| 迁移 | 范围 |
+| --- | --- |
+| `0001_foundation` | 33 表：账户、空间、公司/分类、岗位版本与薪资、文档/资产/证据、应聘流程/轮次/原始提问、标准题、审核、答案版本/段落、收藏/笔记/学习事件 |
+| `0002_retrieval` | 6 表：切块、向量空间、向量、索引代次、代次成员、答案引用；安装 vector 扩展 |
+| `0003_integrity` | 分类类型、证据范围、内容版本保护触发器，缺失的外键查询索引 |
+| `0004_auth_rls` | 登录会话表、请求上下文函数、个人空间 RLS 策略 |
+| `0005_rls_function_grants` | 为 RLS 安全函数授予最小执行权限 |
+| `0006_private_workspace`（待执行） | 非超级用户运行/认证函数角色、私有资料 RLS、幂等表、演示与授权确认字段 |
+
+`agent_runtime` 仅建立私有 Schema；LangGraph 检查点表由后续选定版本的官方持久化组件建立，未伪造内部表。
+
+**这不是设计稿全部未来模块的一次性落地。** 模拟面试、评分、画像、聊天、模型凭据、任务/outbox、检索日志、完整删除治理与公开发布模块尚未建表。目前已实现认证与个人文本资料 API 代码，待迁移和实机联调；数据库结构已创建不代表产品闭环完成。
+
+## 创建与迁移
+
+从项目根目录执行。`requirements.txt` 是后端运行与数据库迁移的直接依赖声明，`requirements-db.txt` 保留为数据库专用依赖；`requirements-db.lock` 是本次实测的完整版本快照。
+
+```powershell
+python -m venv backend/.venv
+backend/.venv/Scripts/python -m pip install -r backend/requirements.txt
+$env:PGHOST = 'localhost'
+$env:PGPORT = '5432'
+$env:PGUSER = 'postgres'
+$env:PGDATABASE = 'InterviewFlow'
+$credential = Get-Credential -UserName $env:PGUSER -Message '输入本机 PostgreSQL 凭据'
+$env:PGPASSWORD = $credential.GetNetworkCredential().Password
+try {
+    backend/.venv/Scripts/python backend/create_database.py
+    if ($LASTEXITCODE -ne 0) { throw '创建数据库失败' }
+    backend/.venv/Scripts/python -m alembic -c backend/alembic.ini upgrade head
+    if ($LASTEXITCODE -ne 0) { throw '迁移失败' }
+    backend/.venv/Scripts/python -m alembic -c backend/alembic.ini current
+} finally {
+    Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
+    $credential = $null
+}
+```
+
+脚本只创建精确命名的 `InterviewFlow`，已有同名数据库时保留，不执行 DROP、重置或覆盖。迁移有数据库级 advisory lock 和事务保护，重复 `upgrade head` 不重复建表。生产使用独立迁移管理员，不能将 postgres 管理员凭据交给 API。
+
+`.env.example` 仅说明变量，本次工具不自动加载 `.env`。密码只在当前进程环境中短期提供；不出现在配置、URL、迁移、测试样本或说明中。
+
+## 权限边界
+
+- 全部 40 张业务表已 `ENABLE/FORCE ROW LEVEL SECURITY`；撤销 PUBLIC 对 app Schema、表和函数的访问。
+- Redis 不作为 PostgreSQL 的替代存储：缓存、限流、会话辅助状态和队列可放 Redis，但业务事实、版本、幂等结果、权限与审计必须持久化在 PostgreSQL。缓存丢失时应能重建或安全降级。
+- 后续 Redis 接入需使用独立配置与命名空间，包含 TTL、序列化版本、容量/淘汰策略和访问认证；权限缓存键需绑定用户/空间及 `access_revision`，内容缓存需绑定 `content_revision` 和内容/模型版本。
+- **0006 待执行**：新增 interviewflow_app 和不可登录的认证函数执行角色，后者也不具备 BYPASSRLS。API 不直接读取密码表，认证由固定 search_path 的窄 SECURITY DEFINER 函数完成。身份来源为有效会话摘要而非任意用户 UUID；仅开放个人空间及文档/版本，其他业务表默认拒绝。真实授权测试尚未执行，不得使用管理员绕过启动检查。
+- 超级用户天然绕过 RLS，`FORCE` 不能限制 postgres；当前管理员仅用于建库、迁移和本机验证。
+- 私有/公共引用的复合 FK 保证对象和版本匹配，不等于已经完成跨空间读取授权。公开发布、成员身份修改、最后一个 owner、合并防循环及撤回传播仍需后续服务事务/治理模块。
+- 不设置真实用户、默认登录密码、公开目录数据或演示业务数据。
+
+## 验证
+
+先设置上述 PG 环境变量和密码，然后执行：
+
+```powershell
+$env:INTERVIEWFLOW_DB_TEST = '1'
+try {
+    backend/.venv/Scripts/python -m unittest discover -s backend/tests -v
+    if ($LASTEXITCODE -ne 0) { throw '数据库测试失败' }
+} finally {
+    Remove-Item Env:INTERVIEWFLOW_DB_TEST -ErrorAction SilentlyContinue
+    Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
+}
+```
+
+测试必须显式启用；使用真实 PostgreSQL，每个测试的样本写入均回滚。RLS 测试在事务内临时创建 NOLOGIN/NOBYPASSRLS 角色并回滚，因此需要本机管理员权限。不要对未经授权的生产数据库运行这些测试。
+
+覆盖：版本归属、跨空间写入、重复版本/学习事件、未知经验语义、分类类型、来源版本匹配、解析批次、字符范围、不可变正文、乐观锁版本递增、向量维度/哈希/零向量、索引代次唯一性与 RLS 默认拒绝。
+
+## 后续扩展与限制
+
+- 后续变更新建 Alembic revision；已执行迁移不得原地修改。当前无自动 ORM 建表；FastAPI 使用独立 APP_DB_* 连接参数，要求完成0006。
+- 本次省略指向未实现模块的字段，例如 `processing_job_id`、`extraction_run_id`、`generation_run_id` 和 `deletion_request_id`，后续与实际 FK 一起增加；不创建无约束的 UUID 占位字段。
+- `question_occurrences.document_version_id` 是用于复合 FK 的明确冗余列，保证来源链接和片段属于同一文档版本。
+- 向量空间没有预设真实模型和维度，不创建任意 1536 维索引。本次验证了真实向量存储与距离运算；生产 ANN 索引需选定模型、建立固定维度/space 部分索引，再验证计划和召回。
+- 内容更新触发器禁止原地改写版本正文；当前允许有限审核/生命周期元数据更新。完整删除/脱敏需后续受控迁移与服务，不能直接绕过触发器。当前并未实现安全的自助物理删除或严格的全链路内容发布封存，管理员仍有物理删改权限。
+- 非法状态集合在库中约束，合法状态之间如何流转仍由服务事务实现；FK、唯一键不代替授权、模型调用幂等或外部计费控制。
+- 普通外键使用 PostgreSQL 默认 `NO ACTION`，不默认级联删除主业务记录；current-version FK 可延迟至事务末尾检查。
+- 禁用自动破坏性 downgrade，不执行 schema CASCADE 删除。回退需单独评审恢复或前向修复，不承诺可无损回滚已写入的业务数据。
+- 尚未进行生产规模性能、备份恢复、中文检索质量或多用户授权策略测试。
+- Redis Python 客户端已安装并记录版本；本机 Redis 3.2.100 已用 RESP2 (`protocol=2`) 验证 `PING` 成功。Redis 服务的故障恢复、缓存越权、过期和队列重复投递测试尚未执行。Redis 3.2 不支持 RESP3 `HELLO`，连接配置必须显式使用 RESP2，后续升级 Redis 后再评估切换。
+- Redis 限流故障通过离线替身测试；真实故障恢复、缓存越权、过期和队列重复投递尚未验证。

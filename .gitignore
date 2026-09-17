@@ -1,0 +1,33 @@
+backend/.venv/
+__pycache__/
+*.py[cod]
+.env
+.env.*
+!.env.example
+.pytest_cache/
+
+# Local dependencies, generated output and editor state
+.venv/
+venv/
+node_modules/
+dist/
+coverage/
+.idea/
+.vscode/
+*.log
+*.tsbuildinfo
+.eslintcache
+.DS_Store
+test-results/
+playwright-report/
+
+# Private credentials, local data and database backups
+*.pem
+*.key
+*.p12
+*.pfx
+*.dump
+*.backup
+*.sqlite
+*.sqlite3
+uploads/
