@@ -18,6 +18,7 @@ class Settings:
     redis_port: int = 6379
     redis_db: int = 0
     redis_password: str | None = field(default=None, repr=False)
+    model_encryption_key: str | None = field(default=None, repr=False)
     redis_tls: bool = False
     session_days: int = 14
     allowed_origins: tuple[str, ...] = (
@@ -74,6 +75,7 @@ class Settings:
             redis_port=int(os.getenv("REDIS_PORT", "6379")),
             redis_db=int(os.getenv("REDIS_DB", "0")),
             redis_password=os.getenv("REDIS_PASSWORD"),
+            model_encryption_key=os.getenv("MODEL_ENCRYPTION_KEY"),
             redis_tls=os.getenv("REDIS_TLS", "false").lower() == "true",
             session_days=int(os.getenv("SESSION_DAYS", "14")),
             allowed_origins=tuple(x.strip().rstrip("/") for x in os.getenv(

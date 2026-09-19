@@ -8,12 +8,12 @@ const router = createRouter({
     { path: '/login', component: () => import('@/views/LoginView.vue'), meta: { title: '登录' } },
     {
       path: '/explore',
-      component: isMock ? () => import('@/views/ExploreView.vue') : () => import('@/views/FeaturePendingView.vue'),
+      component: isMock ? () => import('@/views/ExploreView.vue') : () => import('@/views/LiveQuestionsView.vue'),
       meta: { title: '题库学习' },
     },
     {
       path: '/explore/questions/:id',
-      component: isMock ? () => import('@/views/QuestionView.vue') : () => import('@/views/FeaturePendingView.vue'),
+      component: isMock ? () => import('@/views/QuestionView.vue') : () => import('@/views/LiveQuestionDetailView.vue'),
       meta: { title: '深度学习' },
     },
     {
@@ -33,8 +33,13 @@ const router = createRouter({
     },
     {
       path: '/settings',
-      component: isMock ? () => import('@/views/SettingsView.vue') : () => import('@/views/FeaturePendingView.vue'),
+      component: isMock ? () => import('@/views/SettingsView.vue') : () => import('@/views/LiveModelSettingsView.vue'),
       meta: { title: '设置' },
+    },
+    {
+      path: '/extractions',
+      component: isMock ? () => import('@/views/FeaturePendingView.vue') : () => import('@/views/LiveExtractionsView.vue'),
+      meta: { title: '面经整理与审核' },
     },
     {
       path: '/interviews/:id?',

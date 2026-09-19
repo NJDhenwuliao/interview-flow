@@ -6,7 +6,7 @@ from .app_config import Settings
 from .errors import ApiError
 from .security import token_hash, valid_token
 
-HEAD = "0006_private_workspace"
+HEAD = "0009_text_segment_guard"
 
 
 class Database:

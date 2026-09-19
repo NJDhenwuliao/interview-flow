@@ -73,6 +73,7 @@ class SourceInput(InputModel):
 class SourceCreate(SourceInput):
     authorization_ack: Literal[True]
     is_demo: bool = False
+    allow_duplicate: bool = False
 
 
 class SourceUpdate(SourceInput):

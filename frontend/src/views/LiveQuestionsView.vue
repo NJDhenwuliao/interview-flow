@@ -1,0 +1,79 @@
+<script setup lang="ts">
+import { onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { emptyFilters, employments, filterKeys, kinds, libraryApi, libraryQuery, origins, parseLibraryQuery, recruitments, type LibraryQuestion, type Term } from '@/services/libraryApi'
+const route = useRoute()
+const router = useRouter()
+const filters = reactive(emptyFilters())
+const questions = ref<LibraryQuestion[]>([])
+const terms = ref<Term[]>([])
+const page = ref(1)
+const total = ref(0)
+const more = ref(false)
+const busy = ref(false)
+const error = ref('')
+let active = true
+let controller: AbortController | undefined
+async function load() {
+  controller?.abort()
+  const requestController = new AbortController()
+  controller = requestController
+  const parsed = parseLibraryQuery(route.query)
+  Object.assign(filters, parsed.filters); page.value = parsed.page
+  busy.value = true; error.value = ''; questions.value = []
+  try {
+    const [result, vocabulary] = await Promise.all([
+      libraryApi.list(parsed.filters, parsed.page, requestController.signal), libraryApi.terms(),
+    ])
+    if (!active || requestController.signal.aborted) return
+    questions.value = result.items; total.value = result.total; more.value = result.has_more; terms.value = vocabulary
+  } catch (e) {
+    if (active && !requestController.signal.aborted) error.value = e instanceof Error ? e.message : '题库暂时不可用'
+  } finally { if (active && !requestController.signal.aborted) busy.value = false }
+}
+function navigate(next = 1, paging = false) {
+  const values = paging ? parseLibraryQuery(route.query).filters : filters
+  const query = libraryQuery(values, next)
+  if (JSON.stringify(query) === JSON.stringify(route.query)) void load()
+  else void router.push({ query })
+}
+function reset() { Object.assign(filters, emptyFilters()); navigate() }
+watch(() => route.fullPath, load, { immediate: true })
+onBeforeUnmount(() => { active = false; controller?.abort() })
+</script>
+<template>
+  <div class="page">
+    <div class="page-title"><div><div class="eyebrow">YOUR TARGETED QUESTION LIBRARY</div><h1>目标化题库</h1><p>按求职目标筛选，保留每一条真实来源。</p></div><RouterLink to="/extractions" class="button primary">整理面经</RouterLink></div>
+    <form class="filter-panel" @submit.prevent="navigate()">
+      <label class="field"><span>问题关键词</span><input v-model="filters.search" maxlength="120" placeholder="例如：事务隔离" /></label>
+      <label class="field"><span>公司</span><select v-model="filters.company_id"><option value="">全部公司</option><option v-for="t in terms.filter(t => t.kind === 'company')" :key="t.id" :value="t.id">{{ t.name }}</option></select></label>
+      <label class="field"><span>岗位</span><select v-model="filters.role_id"><option value="">全部岗位</option><option v-for="t in terms.filter(t => t.kind === 'role')" :key="t.id" :value="t.id">{{ t.name }}</option></select></label>
+      <label class="field"><span>用工类型</span><select v-model="filters.employment"><option value="">全部</option><option v-for="(label, key) in employments" :key="key" :value="key">{{ label }}</option></select></label>
+      <label class="field"><span>招聘类型</span><select v-model="filters.recruitment"><option value="">全部</option><option v-for="(label, key) in recruitments" :key="key" :value="key">{{ label }}</option></select></label>
+      <label class="field"><span>题型</span><select v-model="filters.kind"><option value="">全部题型</option><option v-for="(label, key) in kinds" :key="key" :value="key">{{ label }}</option></select></label>
+      <label class="field"><span>知识点（完整标签）</span><input v-model="filters.topic" maxlength="60" placeholder="例如：数据库" /></label>
+      <label class="field"><span>提问来源</span><select v-model="filters.origin"><option value="">全部来源类型</option><option v-for="(label, key) in origins" :key="key" :value="key">{{ label }}</option></select></label>
+      <label class="field"><span>样本类型</span><select v-model="filters.demo"><option value="">全部</option><option value="false">非演示材料</option><option value="true">演示材料</option></select></label>
+      <div class="filter-actions"><button type="button" class="button secondary" @click="reset">重置</button><button class="button primary" :disabled="busy">应用筛选</button></div>
+    </form>
+    <p class="muted text-small">筛选条件须由同一条来源满足。来源记录数不是独立面试次数；非演示标记也不代表真实性认证。当前尚未接入参考答案。</p>
+    <p v-if="error" role="alert" class="error-text">{{ error }} <button class="button secondary" @click="load">重试</button></p>
+    <p v-if="busy" role="status">正在查询…</p>
+    <template v-else-if="!error">
+      <div class="section-title"><h2>{{ total }} 道匹配标准题</h2><span class="muted">{{ filterKeys.filter(k => parseLibraryQuery(route.query).filters[k]).length }} 项筛选已应用</span></div>
+      <article v-for="q in questions" :key="q.id" class="question-card">
+        <div class="tag-row"><span class="tag green">{{ kinds[q.question_kind] }}</span><span v-for="topic in q.topic_labels" :key="topic" class="tag">{{ topic }}</span></div>
+        <h2><RouterLink :to="{ path: `/explore/questions/${q.id}`, query: route.query }">{{ q.title }}</RouterLink></h2>
+        <div class="question-footer"><span class="muted">匹配 {{ q.matched_source_count }} / {{ q.source_count }} 条有效来源 · 题目 v{{ q.version_no }}</span><RouterLink :to="{ path: `/explore/questions/${q.id}`, query: route.query }">查看详情与证据 →</RouterLink></div>
+      </article>
+      <div v-if="!questions.length" class="empty-state"><h2>暂无匹配问题</h2><p>可以放宽筛选，或整理新面经后确认入库。</p></div>
+      <div class="pagination"><span>第 {{ page }} 页 · 共 {{ total }} 道</span><div><button class="button secondary" :disabled="page <= 1" @click="navigate(page-1, true)">上一页</button><button class="button secondary" :disabled="!more" @click="navigate(page+1, true)">下一页</button></div></div>
+    </template>
+  </div>
+</template>
+<style scoped>
+.filter-panel { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 18px; background: white; padding: 24px; border: 1px solid var(--line); border-radius: 12px; margin-bottom: 18px; }.filter-actions { grid-column: 1/-1; display: flex; justify-content: flex-end; gap: 12px; }
+.question-card { background: white; border: 1px solid var(--line); border-radius: 12px; margin: 16px 0; padding: 24px; }.question-card h2 { font-size: 19px; line-height: 1.65; overflow-wrap: anywhere; }.question-card h2 a { color: inherit; }.question-footer { display: flex; gap: 16px; justify-content: space-between; align-items: center; font-size: 13px; }
+@media(max-width:800px) { .filter-panel { grid-template-columns: repeat(2,minmax(0,1fr)); }.question-footer { align-items: start; flex-direction: column; } }
+@media(max-width:500px) { .filter-panel { grid-template-columns: 1fr; } }
+</style>

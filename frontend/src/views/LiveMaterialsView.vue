@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import AppDialog from '@/components/AppDialog.vue'
 import AppIcon from '@/components/AppIcon.vue'
-import { ApiError, liveApi, type SourceDetail, type SourcePage, type VersionSummary } from '@/services/liveApi'
+import { ApiError, liveApi, type SourceDetail, type SourcePage, type SourceSummary, type VersionSummary } from '@/services/liveApi'
 
 const route = useRoute()
 const router = useRouter()
@@ -21,6 +21,8 @@ const editing = ref(false)
 const deleting = ref(false)
 const busy = ref(false)
 const conflict = ref(false)
+const duplicates = ref<SourceSummary[]>([])
+const allowDuplicate = ref(false)
 const versions = ref<VersionSummary[]>([])
 const historyPage = ref(1)
 const moreHistory = ref(false)
@@ -67,6 +69,7 @@ function runSearch() {
   if (!changed) void loadList()
 }
 watch([page, search], () => void loadList(), { immediate: true })
+watch(() => form.raw_text, () => { duplicates.value = []; allowDuplicate.value = false })
 
 async function readSelection() {
   const generation = ++detailGeneration
@@ -75,6 +78,7 @@ async function readSelection() {
   detail.value = null; editing.value = false; deleting.value = false
   oldVersion.value = null; versions.value = []; historyPage.value = 1
   error.value = ''; conflict.value = false; attempt = null
+  duplicates.value = []; allowDuplicate.value = false
   Object.assign(form, { title: '', raw_text: '', is_demo: false, authorization_ack: false })
   if (creating.value || !selectedId.value) { detailLoading.value = false; return }
   detailLoading.value = true
@@ -119,7 +123,12 @@ async function save() {
   try {
     let saved: SourceDetail
     if (creating.value) {
-      const body = { title: form.title, raw_text: form.raw_text, is_demo: form.is_demo, authorization_ack: true as const }
+      const body = { title: form.title, raw_text: form.raw_text, is_demo: form.is_demo, authorization_ack: true as const,
+        ...(allowDuplicate.value ? { allow_duplicate: true } : {}) }
+      if (!allowDuplicate.value && attempt?.signature !== JSON.stringify(['create', body])) {
+        duplicates.value = (await liveApi.duplicates(body)).items
+        if (duplicates.value.length) { error.value = '已有相同正文。请查看已有资料，或勾选确认保留副本后再次保存。'; return }
+      }
       saved = await liveApi.create(body, keyFor(JSON.stringify(['create', body])))
     } else {
       if (!detail.value) return
@@ -195,7 +204,7 @@ onBeforeUnmount(() => { active = false; detailGeneration++; listController?.abor
 <template>
   <div class="page">
     <div class="page-title"><div><div class="eyebrow">PRIVATE SOURCE LIBRARY</div><h1>我的面经资料</h1><p>先保留真实原文，让每次修改都有迹可循。</p></div><button class="button primary" @click="router.replace({ query: { import: '1' } })"><AppIcon name="Plus" />录入文本面经</button></div>
-    <div class="live-notice"><AppIcon name="ShieldCheck" :size="17" /><span>仅自己可见 · 已接入 PostgreSQL。当前保存原文，不自动提取公司、岗位或题目。</span></div>
+    <div class="live-notice"><AppIcon name="ShieldCheck" :size="17" /><span>仅自己可见 · 保存原文不会调用模型。详情中的“AI 整理”需要单独确认；修改原文会使旧版抽取及派生题目失效。</span></div>
     <p v-if="notice" class="success-text" role="status">{{ notice }}</p>
     <form class="material-tools" @submit.prevent="runSearch"><label class="search-input"><AppIcon name="Search" :size="16" /><input v-model="searchInput" maxlength="120" aria-label="搜索标题" placeholder="搜索面经标题…" /></label><button class="button secondary" type="submit">搜索</button><span class="muted text-small">{{ result.total }} 份资料</span></form>
     <div v-if="listError" class="empty-state" role="alert"><p>{{ listError }}</p><button class="button primary" @click="loadList">重新加载</button></div>
@@ -219,6 +228,10 @@ onBeforeUnmount(() => { active = false; detailGeneration++; listController?.abor
           <template v-if="creating"><label class="check-label consent"><input v-model="form.is_demo" type="checkbox" :disabled="busy" />这是演示/自编材料，不作为真实面试统计样本</label><label class="check-label consent"><input v-model="form.authorization_ack" type="checkbox" required :disabled="busy" />我有权使用这些内容，同意将正文保存到个人资料库（不是仅存在当前浏览器）。</label></template>
           <details v-if="editing && detail" class="current-original"><summary>核对当前服务器原文（v{{ detail.version_no }}）</summary><h3>{{ detail.title }}</h3><pre>{{ detail.raw_text }}</pre></details>
           <p v-if="error" class="error-text" role="alert">{{ error }}</p>
+          <div v-if="creating && duplicates.length" class="current-original">
+            <h3>发现相同正文</h3><button v-for="item in duplicates" :key="item.id" class="version-row" type="button" @click="router.replace({ query: { source: item.id } })">{{ item.title }} · v{{ item.version_no }} → 查看已有资料</button>
+            <label class="check-label"><input v-model="allowDuplicate" type="checkbox" :disabled="busy" />我确认需要保留副本；这不代表独立面试样本。</label>
+          </div>
           <button v-if="conflict" class="button secondary" type="button" :disabled="busy" @click="reloadLatest">保留草稿并读取最新版本</button>
           <div class="form-actions"><button class="button secondary" type="button" :disabled="busy" @click="close">取消</button><button class="button primary" type="submit" :disabled="busy || conflict || (creating && !form.authorization_ack)">{{ busy ? '正在保存…' : creating ? '保存到个人资料库' : '保存修改' }}</button></div>
         </form>
@@ -226,7 +239,7 @@ onBeforeUnmount(() => { active = false; detailGeneration++; listController?.abor
           <div class="tag-row"><span class="tag green">已保存 · 待整理</span><span class="tag">仅自己</span><span v-if="detail.is_demo" class="tag orange">演示材料</span></div>
           <h2>{{ detail.title }}</h2><p class="muted text-small">录入于 {{ date(detail.created_at) }} · 当前版本 v{{ detail.version_no }}</p>
           <p class="source-original">{{ detail.raw_text }}</p>
-          <div class="form-actions"><button class="button danger" :disabled="busy" @click="deleting = true">移除资料</button><button class="button primary" :disabled="busy" @click="edit">编辑原文</button></div>
+          <div class="form-actions"><button class="button danger" :disabled="busy" @click="deleting = true">移除资料</button><button class="button secondary" :disabled="busy" @click="edit">编辑原文</button><button class="button primary" :disabled="busy" @click="router.push({ path: '/extractions', query: { source: detail.id } })">AI 整理</button></div>
           <section class="version-history"><h3>历史版本</h3><p class="muted text-small">正文修改产生新版本；旧版本只读，不自动覆盖当前内容。</p><button v-for="version in versions" :key="version.id" class="version-row" :disabled="busy" @click="showVersion(version.version_no)"><strong>v{{ version.version_no }}</strong><span>{{ version.title_snapshot }}</span><small>{{ date(version.created_at) }}</small></button>
             <div class="form-actions"><button class="button secondary" :disabled="busy || historyPage <= 1" @click="historyPageTo(historyPage - 1)">上一页版本</button><button class="button secondary" :disabled="busy || !moreHistory" @click="historyPageTo(historyPage + 1)">下一页版本</button></div>
             <div v-if="oldVersion" class="current-original"><h3>v{{ oldVersion.version_no }} · {{ oldVersion.title_snapshot }}</h3><pre>{{ oldVersion.raw_text }}</pre></div>

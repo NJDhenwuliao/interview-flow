@@ -50,9 +50,9 @@ class DatabaseTests(unittest.TestCase):
     def test_schema_and_rls(self):
         rows = self.db.execute("""SELECT relname,relrowsecurity,relforcerowsecurity FROM pg_class c
             JOIN pg_namespace n ON c.relnamespace=n.oid WHERE n.nspname='app' AND c.relkind='r'""").fetchall()
-        self.assertEqual(len(rows), 41)
+        self.assertEqual(len(rows), 46)
         self.assertTrue(all(enabled and forced for _, enabled, forced in rows))
-        self.assertEqual(self.insert("SELECT version_num FROM public.alembic_version"), "0006_private_workspace")
+        self.assertEqual(self.insert("SELECT version_num FROM public.alembic_version"), "0009_text_segment_guard")
 
     def test_personal_workspace_unique(self):
         self.reject("INSERT INTO app.workspaces(name,kind,owner_user_id) VALUES ('duplicate','personal',%s)", (self.user,))
