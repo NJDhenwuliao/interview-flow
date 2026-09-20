@@ -4,8 +4,10 @@ import redis
 
 
 class TaskSignal:
-    def __init__(self, settings):
-        self.key = f"interviewflow:{settings.environment}:v1:extraction:wake"
+    def __init__(self, settings, purpose="extraction"):
+        if purpose not in ("extraction", "answer"):
+            raise ValueError("Unknown task purpose")
+        self.key = f"interviewflow:{settings.environment}:v1:{purpose}:wake"
         self.client = redis.Redis(
             host=settings.redis_host, port=settings.redis_port, db=settings.redis_db,
             password=settings.redis_password, ssl=settings.redis_tls, protocol=2,

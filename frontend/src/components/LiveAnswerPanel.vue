@@ -1,0 +1,310 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
+import { answerApi, answerJobLabels, type ReferenceSummary, type AnswerPreview, type AnswerJob, type AnswerSummary,
+  type Answer, type Evidence, type AnswerResult } from '@/services/answerApi'
+import { extractionApi, type ModelConfig } from '@/services/extractionApi'
+import { ApiError } from '@/services/liveApi'
+const props = defineProps<{ questionId: string; questionVersion?: number }>()
+const summaries = ref<AnswerSummary[]>([]), answerPage = ref(1), answerMore = ref(false)
+const answer = ref<Answer | null>(null), selectedEvidence = ref<Evidence | null>(null)
+const expanded = ref(false), configuring = ref(false), editing = ref(false)
+const references = ref<ReferenceSummary[]>([]), refPage = ref(1), refMore = ref(false), refSearch = ref('')
+let appliedRefSearch = ''
+const selected = ref<string[]>([]), models = ref<ModelConfig[]>([]), modelId = ref('')
+const preview = ref<AnswerPreview | null>(null), consent = ref(false), job = ref<AnswerJob | null>(null)
+const technology = ref(''), techVersion = ref('')
+const busy = ref(false), error = ref(''), notice = ref(''), reason = ref('')
+const revision = ref<AnswerResult>({ coverage: 'complete', limitations: '', sections: [] })
+let revisionBase: Answer | null = null
+let refreshPending = false
+const activity = computed(() => job.value?.status === 'queued' || job.value?.status === 'running')
+let alive = true
+let pollTimer: ReturnType<typeof setTimeout> | null = null
+let retry: { signature: string; key: string } | null = null
+let detailSequence = 0
+watch(selected, () => { preview.value = null; consent.value = false }, { deep: true })
+watch([technology, techVersion], () => { preview.value = null; consent.value = false })
+watch(modelId, () => { consent.value = false })
+watch(() => props.questionVersion, () => {
+  preview.value = null; consent.value = false
+  refreshPending = true
+  if (!busy.value) void run(async () => {})
+})
+function canLeave() { return !busy.value && (!editing.value || confirm('离开将丢弃答案修订草稿，是否继续？')) }
+onBeforeRouteLeave(to => to.path === '/login' || canLeave())
+onBeforeRouteUpdate(canLeave)
+function beforeUnload(e: BeforeUnloadEvent) { if (editing.value || busy.value) { e.preventDefault(); e.returnValue = '' } }
+onMounted(() => { window.addEventListener('beforeunload', beforeUnload); void run(load) })
+onBeforeUnmount(() => {
+  alive = false; detailSequence++
+  if (pollTimer) clearTimeout(pollTimer)
+  window.removeEventListener('beforeunload', beforeUnload)
+})
+function keyFor(value: unknown) {
+  const signature = JSON.stringify(value)
+  if (!retry || retry.signature !== signature) retry = { signature, key: crypto.randomUUID() }
+  return retry.key
+}
+async function run(fn: () => Promise<void>) {
+  if (busy.value) return
+  busy.value = true; error.value = ''; notice.value = ''
+  try { await fn() } catch (e) { if (alive) error.value = e instanceof Error ? e.message : '操作失败' }
+  finally {
+    // Parent question changes must not get dropped while another request owns
+    // the UI lock. Refresh metadata, but keep the revision's original CAS base.
+    while (alive && refreshPending) {
+      refreshPending = false
+      preview.value = null; consent.value = false
+      try { await loadAnswers() } catch (e) { if (alive) error.value = e instanceof Error ? e.message : '刷新失败' }
+    }
+    if (alive) busy.value = false
+  }
+}
+async function loadAnswers() {
+  let page
+  try {
+    page = await answerApi.answers(props.questionId)
+  } catch (e) {
+    if (alive && e instanceof ApiError && [404, 410].includes(e.status)) {
+      clearAnswer(); summaries.value = []; preview.value = null; consent.value = false
+    }
+    throw e
+  }
+  if (!alive) return
+  summaries.value = page.items; answerPage.value = 1; answerMore.value = page.has_more
+  // The selected version may be on a later page, so revalidate it directly.
+  if (answer.value) await selectAnswer(answer.value.id)
+}
+async function load() {
+  const jobs = await answerApi.jobs(props.questionId)
+  if (!alive) return
+  job.value = jobs.items.find(j => ['queued', 'running'].includes(j.status)) ?? jobs.items[0] ?? null
+  await loadAnswers()
+  if (activity.value) schedule()
+}
+function schedule() {
+  if (pollTimer) clearTimeout(pollTimer)
+  if (alive && activity.value) pollTimer = setTimeout(() => { void poll() }, document.hidden ? 12000 : 2500)
+}
+async function poll() {
+  if (!alive || !job.value) return
+  try {
+    const result = await answerApi.job(job.value.id)
+    if (!alive) return
+    job.value = result
+    if (!activity.value) { await loadAnswers(); notice.value = answerJobLabels[result.status] }
+  } catch (e) { if (alive) error.value = e instanceof Error ? e.message : '状态查询失败；不会重新创建任务' }
+  finally { schedule() }
+}
+async function selectAnswer(id: string) {
+  const sequence = ++detailSequence
+  try {
+    const result = await answerApi.answer(id)
+    if (alive && sequence === detailSequence) { answer.value = result; selectedEvidence.value = null }
+  } catch (e) {
+    if (alive && sequence === detailSequence && e instanceof ApiError && [404, 410].includes(e.status)) {
+      clearAnswer()
+    }
+    throw e
+  }
+}
+function clearAnswer() {
+  detailSequence++
+  answer.value = null; selectedEvidence.value = null; editing.value = false; revisionBase = null
+  revision.value = { coverage: 'complete', limitations: '', sections: [] }; reason.value = ''
+}
+function expand() {
+  expanded.value = !expanded.value
+  if (expanded.value && !answer.value) {
+    const first = summaries.value.find(a => a.is_current) ?? summaries.value[0]
+    if (first) void run(() => selectAnswer(first.id))
+  }
+}
+function configure() {
+  void run(async () => {
+    const [refs, configs] = await Promise.all([answerApi.references(), extractionApi.models()])
+    if (!alive) return
+    references.value = refs.items; refPage.value = 1; refMore.value = refs.has_more
+    refSearch.value = ''; appliedRefSearch = ''
+    models.value = configs.filter(c => c.enabled)
+    modelId.value = models.value.find(c => c.is_default)?.id ?? models.value[0]?.id ?? ''
+    configuring.value = true; preview.value = null; consent.value = false; retry = null
+  })
+}
+function searchReferences(more = false) {
+  void run(async () => {
+    if (!more) appliedRefSearch = refSearch.value
+    const page = await answerApi.references(more ? refPage.value+1 : 1, appliedRefSearch)
+    if (alive) { references.value = more ? [...references.value, ...page.items] : page.items
+      refPage.value = page.page; refMore.value = page.has_more }
+  })
+}
+function getPreview() {
+  void run(async () => { const result = await answerApi.preview(props.questionId, selected.value, technology.value, techVersion.value)
+    if (alive) { preview.value = result; consent.value = false } })
+}
+function generate() {
+  if (!preview.value || !consent.value || !modelId.value) return
+  const body = { reference_ids: [...selected.value], preview_hash: preview.value.preview_hash, model_config_id: modelId.value,
+    technology: technology.value, tech_version: techVersion.value, consent: true as const }
+  void run(async () => {
+    const result = await answerApi.generate(props.questionId, body, keyFor(['generate', body]))
+    if (!alive) return
+    retry = null; configuring.value = false; consent.value = false
+    // Keep the durable identity even if the first status request fails.
+    // Polling reconciles it without exposing a new generation action.
+    job.value = { id: result.id, status: 'queued', row_version: 1, error_code: null, usage: {}, model: '' }
+    schedule(); notice.value = '任务已保存。离开页面后仍可回来查看。'
+  })
+}
+function cancel() {
+  if (!job.value || !confirm('取消不会撤回已发送给模型的内容，也不能保证撤销计费。继续？')) return
+  void run(async () => { await answerApi.cancel(job.value!); if (alive) { job.value = await answerApi.job(job.value!.id); schedule() } })
+}
+function startEdit() {
+  if (!answer.value) return
+  revisionBase = answer.value
+  revision.value = { coverage: answer.value.coverage, limitations: answer.value.limitations,
+    sections: answer.value.sections.map(s => ({ kind: s.kind, title: s.title, body: s.body, evidence: s.citations.map(c => c.label) })) }
+  reason.value = ''; editing.value = true; retry = null
+}
+function saveRevision() {
+  if (!answer.value || !revisionBase) return
+  const original = revisionBase
+  void run(async () => {
+    const saved = await answerApi.revise(original, revision.value, reason.value, keyFor(['revision', original.id, original.row_version, revision.value, reason.value]))
+    if (!alive) return
+    retry = null; editing.value = false; answer.value = saved; await loadAnswers(); notice.value = '新版本已保存，引用仍需核对。'
+  })
+}
+function reloadRevisionBase() {
+  if (!answer.value) return
+  void run(async () => {
+    await selectAnswer(answer.value!.id)
+    if (alive) revisionBase = answer.value
+  })
+}
+function action(kind: 'adopt' | 'withdraw') {
+  if (!answer.value || (kind === 'withdraw' && !confirm('撤回此答案版本？历史审计记录仍保留。'))) return
+  const id = answer.value.id
+  void run(async () => {
+    await answerApi.action(answer.value!, kind)
+    if (!alive) return
+    selectedEvidence.value = null
+    if (kind === 'withdraw') answer.value = null
+    else await selectAnswer(id)
+    await loadAnswers()
+    notice.value = kind === 'adopt' ? '已设为当前学习答案；这不表示其论断已全部验证。' : '该版本已撤回。'
+  })
+}
+function moreAnswers() {
+  void run(async () => { const page = await answerApi.answers(props.questionId, answerPage.value+1)
+    if (alive) { summaries.value.push(...page.items); answerPage.value++; answerMore.value = page.has_more } })
+}
+function cite(label: string) { selectedEvidence.value = answer.value?.evidence.find(e => e.label === label) ?? null }
+</script>
+
+<template>
+  <section class="answer-panel" aria-label="参考答案">
+    <header class="answer-heading"><div><span class="eyebrow">REFERENCE ANSWER</span><h2>参考答案</h2>
+      <p class="muted">先独立思考，再查看依据。AI 草稿不是公司官方答案。</p></div>
+      <div class="actions"><button class="button secondary" :disabled="busy || !summaries.length" @click="expand">{{ expanded ? '折叠答案' : '展开答案' }}</button>
+        <button class="button primary" :disabled="busy || activity || editing" @click="configure">{{ summaries.length ? '重新生成' : '生成答案' }}</button></div></header>
+    <p v-if="error" class="error-text" role="alert">{{ error }}</p><p v-if="notice" role="status">{{ notice }}</p>
+    <p v-if="!summaries.length && !activity" class="muted">暂无可访问答案。先添加参考资料，再按需生成；展开不会产生模型调用。</p>
+    <div v-if="job" class="job-status" role="status">
+      <strong>{{ answerJobLabels[job.status] }}</strong><span v-if="job.error_code"> · {{ job.error_code }}</span>
+      <span v-if="job.usage.total_tokens != null"> · {{ job.usage.total_tokens }} tokens</span>
+      <p v-if="job.error_code === 'MODEL_OUTCOME_UNKNOWN'">结果未知，可能已计费；不会自动重试。</p>
+      <p v-if="job.status === 'insufficient_evidence'">证据不足以形成答案，请补充或更换参考资料。</p>
+      <button v-if="activity" class="button secondary" :disabled="busy" @click="cancel">取消任务</button>
+      <button class="button secondary" :disabled="busy" @click="run(load)">刷新状态</button>
+    </div>
+    <section v-if="configuring" class="generation-config">
+      <h3>选择本次参考范围</h3>
+      <label>模型<select v-model="modelId" :disabled="busy"><option disabled value="">请选择已配置的模型</option><option v-for="model in models" :key="model.id" :value="model.id">{{ model.name }} · {{ model.model }}</option></select></label>
+      <label>技术名称约束（可选，精确匹配）<input v-model="technology" maxlength="100" :disabled="busy" placeholder="留空表示不限制" /></label>
+      <label>技术版本约束（可选，精确匹配）<input v-model="techVersion" maxlength="100" :disabled="busy" placeholder="不推断版本范围兼容性" /></label>
+      <p v-if="!models.length"><RouterLink to="/settings">先添加模型配置</RouterLink></p>
+      <form class="actions" @submit.prevent="searchReferences()"><input v-model="refSearch" placeholder="搜索参考资料" maxlength="120" /><button class="button secondary" :disabled="busy">搜索</button></form>
+      <p class="muted">已选 {{ selected.length }}/10。<RouterLink to="/references">管理参考资料</RouterLink>。只发送预览中显示的证据片段。</p>
+      <label v-for="ref in references" :key="ref.id" class="reference-option"><input v-model="selected" type="checkbox" :value="ref.id" :disabled="busy || (!selected.includes(ref.id) && selected.length >= 10)" />
+        <span>{{ ref.title }} <small>v{{ ref.version_no }} · {{ ref.metadata.technology }} {{ ref.metadata.tech_version }}</small></span></label>
+      <button v-if="refMore" class="button secondary" :disabled="busy" @click="searchReferences(true)">更多资料</button>
+      <button class="button secondary" :disabled="busy || !selected.length" @click="getPreview">预览参考片段（不调用模型）</button>
+      <div v-if="preview" class="preview">
+        <p>找到 {{ preview.evidence.length }} 个片段，共 {{ preview.character_count }} 字符；字符数不是精确 token 估算。</p>
+        <p v-if="!preview.can_generate" class="error-text">未找到相关证据。请补充资料，本次不会调用模型。</p>
+        <details v-for="e in preview.evidence" :key="e.label"><summary>{{ e.label }} · {{ e.title }} · v{{ e.version_no }}</summary><pre>{{ e.body }}</pre></details>
+        <label class="reference-option"><input v-model="consent" type="checkbox" /><span>同意将题目与上述证据发送给所选模型，可能产生费用</span></label>
+      </div>
+      <div class="actions"><button class="button primary" :disabled="busy || !preview?.can_generate || !consent || !modelId" @click="generate">确认生成</button>
+        <button class="button secondary" :disabled="busy" @click="configuring = false">关闭配置</button></div>
+    </section>
+    <section v-if="expanded">
+      <div class="actions version-tabs">
+        <button v-for="item in summaries" :key="item.id" class="button secondary" :disabled="busy || editing" @click="run(() => selectAnswer(item.id))">
+          v{{ item.version_no }}{{ item.is_current ? ' · 当前' : '' }}{{ item.stale || item.references_updated ? ' · 需更新' : '' }}</button>
+        <button v-if="answerMore" class="button secondary" :disabled="busy" @click="moreAnswers">更多版本</button>
+      </div>
+      <template v-if="answer">
+        <p class="muted">版本 {{ answer.version_no }} · {{ answer.review_state === 'approved' ? '个人已采用' : 'AI / 人工修订草稿' }} · {{ answer.coverage === 'partial' ? '部分覆盖' : '模型声称完整覆盖（未独立核验）' }}</p>
+        <p v-if="answer.stale || answer.references_updated" class="error-text">题目或参考资料已有更新，此答案仅供历史对照，请重新生成。</p>
+        <form v-if="editing" class="revision-form" @submit.prevent="saveRevision">
+          <fieldset :disabled="busy">
+          <label>修订原因<input v-model="reason" required maxlength="500" /></label>
+          <label>覆盖情况<select v-model="revision.coverage"><option value="complete">完整</option><option value="partial">部分</option></select></label>
+          <label>限制说明<textarea v-model="revision.limitations" maxlength="2000" /></label>
+          <div v-for="(section, i) in revision.sections" :key="i"><label>段落标题<input v-model="section.title" required maxlength="120" /></label>
+            <label>段落正文<textarea v-model="section.body" required maxlength="6000" rows="6" /></label>
+            <div class="actions"><label v-for="e in answer.evidence" :key="e.label" class="reference-option"><input v-model="section.evidence" type="checkbox" :value="e.label" />{{ e.label }}</label></div>
+          </div>
+          <p class="muted">修改保存为新版本，引用核验状态重新标为待核对。</p>
+          <div class="actions"><button class="button primary" :disabled="busy">保存修订</button>
+            <button type="button" class="button secondary" :disabled="busy" @click="editing = false">取消</button>
+            <button type="button" class="button secondary" :disabled="busy" @click="reloadRevisionBase">保留草稿并读取最新状态</button></div>
+          </fieldset>
+        </form>
+        <div v-else class="answer-reading" :class="{ 'with-evidence': selectedEvidence }">
+          <div><section v-for="section in answer.sections" :key="section.id" class="answer-section"><h3>{{ section.title }}</h3>
+              <pre :class="{ code: section.kind === 'code' }">{{ section.body }}</pre>
+              <button v-for="citation in section.citations" :key="citation.label" class="citation" @click="cite(citation.label)">[{{ citation.label }}] 查看依据 · 待核对</button>
+            </section>
+            <p v-if="answer.limitations" class="limitations">{{ answer.limitations }}</p>
+            <div class="actions"><button class="button primary" :disabled="busy || answer.stale || answer.references_updated" @click="action('adopt')">设为当前学习答案</button>
+              <button class="button secondary" :disabled="busy" @click="startEdit">修订答案</button>
+              <button class="button secondary" :disabled="busy" @click="action('withdraw')">撤回版本</button></div>
+          </div>
+          <aside v-if="selectedEvidence" class="evidence-panel" aria-label="引用原文"><button class="button secondary" @click="selectedEvidence = null">关闭引用</button>
+            <h3>{{ selectedEvidence.title }}</h3><p>v{{ selectedEvidence.version_no }} · 字符 {{ selectedEvidence.source_char_start }}–{{ selectedEvidence.source_char_end }}</p>
+            <p>{{ selectedEvidence.metadata.technology }} {{ selectedEvidence.metadata.tech_version }}</p>
+            <pre>{{ selectedEvidence.body }}</pre><p class="muted">{{ selectedEvidence.metadata.source_note }}</p>
+            <p v-if="selectedEvidence.metadata.source_url" class="muted">出处：{{ selectedEvidence.metadata.source_url }}</p>
+            <RouterLink :to="'/references?reference='+selectedEvidence.document_id">打开参考资料</RouterLink>
+            <p class="muted">引用存在不等于它支持全部论断，请结合原文核对。</p>
+          </aside>
+        </div>
+      </template>
+    </section>
+  </section>
+</template>
+
+<style scoped>
+.answer-panel { margin-top:24px; padding:24px; border:1px solid #dfe5ee; border-radius:16px; background:#fff; }
+.answer-heading,.actions { display:flex; flex-wrap:wrap; gap:12px; align-items:center; }.answer-heading { justify-content:space-between; }
+.job-status { padding:14px; border-radius:10px; background:#f4f6fc; margin:16px 0; }
+.generation-config { border:1px solid #dce2f3; background:#fafbff; padding:20px; border-radius:12px; margin:18px 0; display:grid; gap:14px; }
+label { display:grid; gap:8px; }.reference-option { display:flex; align-items:center; gap:10px; padding:6px 0; }.reference-option small { color:#64748b; }.reference-option input { width:auto; }
+input,select,textarea { padding:10px; width:100%; border:1px solid #d8deea; border-radius:8px; background:#fff; color:inherit; }
+.actions input:not([type=checkbox]) { width:auto; flex:1; }.version-tabs { margin:20px 0; }
+.answer-reading.with-evidence { display:grid; grid-template-columns:minmax(0,1fr) minmax(250px,0.7fr); gap:24px; }
+pre { white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.8; font-family:inherit; }
+.code { font-family:monospace; background:#f5f7fb; padding:14px; border-radius:8px; }
+.answer-section { padding-bottom:18px; border-bottom:1px solid #edf0f5; margin-bottom:18px; }
+.citation { border:0; color:#4459c9; background:#eef1ff; padding:5px 8px; border-radius:6px; margin:4px; cursor:pointer; }
+.evidence-panel { background:#f6f8fc; border:1px solid #dfe5ee; padding:18px; border-radius:12px; align-self:start; overflow-wrap:anywhere; }
+.revision-form { display:grid; gap:18px; }.limitations { padding:14px; background:#fff7e6; border-radius:8px; }
+fieldset { border:0; padding:0; margin:0; min-width:0; display:grid; gap:16px; }
+summary { cursor:pointer; }@media(max-width:850px) { .answer-reading.with-evidence { grid-template-columns:1fr; }.answer-panel { padding:16px; } }
+</style>

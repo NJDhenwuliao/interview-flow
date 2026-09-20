@@ -27,6 +27,11 @@ from .services.models import ModelService
 from .services.extractions import ExtractionService
 from .services.library import LibraryService
 from .task_signal import TaskSignal
+from .answer_routes import answer_router
+from .services.references import ReferenceService
+from .services.retrieval import RetrievalService
+from .services.answer_jobs import AnswerJobService
+from .services.answers import AnswerService
 
 logger = logging.getLogger("interviewflow")
 
@@ -40,6 +45,7 @@ def create_app(settings: Settings | None = None, *, database=None, limiter=None)
         db = database or Database(config)
         rates = limiter or RateLimiter(config)
         signal = TaskSignal(config)
+        answer_signal = TaskSignal(config, purpose="answer")
         try:
             try:
                 await to_thread.run_sync(db.verify_runtime)
@@ -55,14 +61,20 @@ def create_app(settings: Settings | None = None, *, database=None, limiter=None)
             application.state.models = ModelService(db, application.state.gateway)
             application.state.extractions = ExtractionService(db, signal)
             application.state.library = LibraryService(db)
+            application.state.references = ReferenceService(db)
+            application.state.retrieval = RetrievalService(db)
+            application.state.answer_jobs = AnswerJobService(db, answer_signal)
+            application.state.answers = AnswerService(db)
             yield
         finally:
             await to_thread.run_sync(db.close)
             await to_thread.run_sync(rates.close)
             await to_thread.run_sync(signal.close)
+            await to_thread.run_sync(answer_signal.close)
 
     application = FastAPI(title="InterviewFlow API", version="0.3.0", lifespan=lifespan)
     application.include_router(extraction_router(config))
+    application.include_router(answer_router(config))
     application.add_middleware(RequestGuard, settings=config)
     application.add_middleware(TrustedHostMiddleware, allowed_hosts=list(config.allowed_hosts))
 

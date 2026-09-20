@@ -24,7 +24,7 @@ async function render(path: string) {
   ] })
   await router.push(path)
   await router.isReady()
-  const wrapper = mount(RouterView, { global: { plugins: [router] } })
+  const wrapper = mount(RouterView, { global: { plugins: [router], stubs: { LiveAnswerPanel: true } } })
   await flushPromises()
   return { wrapper, router }
 }

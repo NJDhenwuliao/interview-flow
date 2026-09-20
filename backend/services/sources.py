@@ -184,7 +184,7 @@ class SourceService:
         with self.db.authenticated(token) as (c, identity):
             lock_workspace(c, identity)
             current = c.execute(text("""SELECT row_version,deleted_at FROM app.documents
-              WHERE id=:id FOR UPDATE"""), {"id": document_id}).mappings().first()
+              WHERE id=:id AND document_kind='interview_experience' FOR UPDATE"""), {"id": document_id}).mappings().first()
             if not current:
                 raise ApiError(404, "SOURCE_NOT_FOUND", "资料不存在")
             if current["deleted_at"]:

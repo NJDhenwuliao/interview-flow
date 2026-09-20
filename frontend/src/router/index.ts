@@ -32,6 +32,11 @@ const router = createRouter({
       meta: { title: '我的资料' },
     },
     {
+      path: '/references',
+      component: isMock ? () => import('@/views/FeaturePendingView.vue') : () => import('@/views/LiveReferencesView.vue'),
+      meta: { title: '技术参考资料' },
+    },
+    {
       path: '/settings',
       component: isMock ? () => import('@/views/SettingsView.vue') : () => import('@/views/LiveModelSettingsView.vue'),
       meta: { title: '设置' },

@@ -45,6 +45,7 @@ class ModelGateway:
             raise ApiError(422, "MODEL_UNSUPPORTED", "当前只支持 DeepSeek deepseek-chat")
         key = self.vault.decrypt(config["key_ciphertext"])
         started = time.monotonic()
+        measured = {}
         payload = {"model": config["model"], "messages": messages, "stream": False,
                    "max_tokens": 32 if probe else 6000}
         if not probe:
@@ -66,21 +67,23 @@ class ModelGateway:
                         if len(body) > 262144 or time.monotonic() - started > (15 if probe else 75):
                             raise ApiError(502, "MODEL_RESPONSE_LIMIT", "模型响应超出大小或时间限制")
                     value = json.loads(body)
-            choice = value["choices"][0]
-            if choice.get("finish_reason") != "stop" or not isinstance(choice["message"]["content"], str):
-                raise ValueError()
             usage = value.get("usage", {})
             measured = {k: v for k, v in usage.items()
                         if k in ("prompt_tokens", "completion_tokens", "total_tokens")
                         and isinstance(v, int) and not isinstance(v, bool) and v >= 0}
             measured["latency_ms"] = int((time.monotonic() - started) * 1000)
+            choice = value["choices"][0]
+            if choice.get("finish_reason") != "stop" or not isinstance(choice["message"]["content"], str):
+                raise ValueError()
             return choice["message"]["content"], measured
         except httpx.TimeoutException:
             raise ApiError(504, "MODEL_OUTCOME_UNKNOWN", "模型请求超时，可能已计费；不会自动重试") from None
         except httpx.HTTPError:
             raise ApiError(502, "MODEL_OUTCOME_UNKNOWN", "模型连接中断，结果未知；不会自动重试") from None
         except (ValueError, KeyError, IndexError, TypeError, AttributeError):
-            raise ApiError(502, "MODEL_INVALID_RESPONSE", "模型返回格式不符合要求") from None
+            failure = ApiError(502, "MODEL_INVALID_RESPONSE", "模型返回格式不符合要求")
+            failure.usage = measured
+            raise failure from None
 
     def probe(self, config):
         _, usage = self.call(config, [{"role": "user", "content": "Reply with OK."}], probe=True)

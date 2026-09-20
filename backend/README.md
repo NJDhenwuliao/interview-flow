@@ -223,7 +223,7 @@ try {
 }
 ```
 
-预期 `0009_text_segment_guard (head)`。按原PyCharm配置重新启动API和Worker，前端仍 `npm run dev:live`。若尚未完成0007所需Worker角色/主密钥配置，仍需先完成第8节相应部分；不要通过跳过迁移、切换postgres运行API或放宽表权限绕开报错。
+本节为0009题库版本历史说明。当前执行 `upgrade head` 的预期已更新为 `0012_answer_guards (head)`，见第10节。按原PyCharm配置重新启动API和Worker，前端仍 `npm run dev:live`。若尚未完成0007所需Worker角色/主密钥配置，仍需先完成第8节相应部分；不要通过跳过迁移、切换postgres运行API或放宽表权限绕开报错。
 
 新增操作：
 
@@ -233,7 +233,7 @@ try {
 4. 原文改版或任务撤回后，对应来源退出题库。可在任务详情撤回错误整批发布；没有有效来源的标准题隐藏。
 5. 再录入相同正文时显示已有资料。确需保存副本可明确勾选，不把副本当作新面试次数。
 
-分类为私人词表，不自动合并公司别名；未知保留未知。参考答案、自动语义归并、归并一键撤销、薪资/经验/日期范围筛选仍未接入。详细API/边界见 [目标化题库说明](../docs/iteration-3-library.md)。
+分类为私人词表，不自动合并公司别名；未知保留未知。自动语义归并、归并一键撤销、薪资/经验/日期范围筛选仍未接入；参考答案见第10节。详细题库API/边界见 [目标化题库说明](../docs/iteration-3-library.md)。
 
 评测工具不调用模型：
 
@@ -243,3 +243,45 @@ backend/.venv/Scripts/python -m backend.evaluation.extraction --self-check --spl
 ```
 
 24条合成标注尚待人工复核。自检不是模型质量测量，真实评测需另行确认费用；见 [评测基线记录](../docs/extraction-evaluation-baseline.md)。
+
+## 10. 参考资料与答案 v1：当前启动入口
+
+先停止API和两个Worker，备份自己的数据库；沿用第9节迁移命令执行 `upgrade head`，预期 `0012_answer_guards (head)`，49张app表。新增0010—0012；不修改已发布0001—0009，不需要新密码或新密钥变量。
+
+已有API和抽取Worker启动方式不变。另开一个终端或PyCharm运行配置：
+
+```powershell
+cd D:\code3\MJAI
+backend/.venv/Scripts/python -m backend.answer_worker
+```
+
+PyCharm选择**模块名称** `backend.answer_worker`，解释器 `D:\code3\MJAI\backend\.venv\Scripts\python.exe`，工作目录 `D:\code3\MJAI`。环境变量沿用抽取Worker的APP_DB_HOST/PORT/NAME、WORKER_DB_PASSWORD、MODEL_ENCRYPTION_KEY及Redis配置。不要直接运行services里的文件；不要把PGPASSWORD留给运行服务。
+
+API、两个Worker必须共享同一持久MODEL_ENCRYPTION_KEY；不要为每次启动重新生成。只试参考资料/检索预览时不需要调用模型；生成答案仍需有效模型配置并在页面确认费用。
+
+前端：
+
+```powershell
+cd D:\code3\MJAI\frontend
+npm run dev:live
+```
+
+验收顺序：
+
+1. `/references` 添加有权使用的技术文本，或选择UTF-8 `.md/.txt`导入。填写出处/授权/技术版本。最多30000字符，单请求131072字节，过大则拆分。
+2. 在个人题库打开已审核题目，点击“生成答案”，选择资料与模型；可选技术版本精确匹配约束。
+3. 点击“预览参考片段”，此步不调用模型。无证据不允许生成；有证据不保证足够回答。
+4. 查看证据并同意外发与费用，提交后台任务。刷新不会重复建任务；没有答案Worker会停留在排队中。
+5. 生成后手动“展开答案”，点引用核对原文；可以修订为新版本、设为当前学习答案或撤回。
+6. 更新参考资料后旧答案提示需更新；移除资料后相关答案不可读。取消任务不能保证撤回远端费用。
+
+参考资料及Markdown以安全源文展示，答案为纯文本结构化段落；不执行HTML或自动加载远程图片。第一版是关键词检索，不是向量RAG；尚无收藏、选词问答或模拟面试。
+
+离线评测工具：
+
+```powershell
+backend/.venv/Scripts/python -m backend.evaluation.answers --export-dataset --split test
+backend/.venv/Scripts/python -m backend.evaluation.answers --self-check --split all
+```
+
+自检不是模型成绩，12条合成草案尚未人工认证。完整接口、故障及删除边界见 [迭代4A说明](../docs/iteration-4a-answers.md)。本次未升级用户5432库、未调用付费模型；实机及真实效果由用户后续验收。

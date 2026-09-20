@@ -1267,3 +1267,20 @@ RLS来源链与领域发布策略见0007及 `docs/iteration-2-extraction.md`。�
 - 0009把旧图片关联查询放入独立PL/pgSQL IF分支，避免通用查询计划在纯文本批次检查无关图片表权限，不扩大运行角色权限。
 
 隔离升级测试包含0007已发布/原文改版/逻辑删除的合成旧数据，验证分类回填、可见性不复活、原文哈希不变和重复upgrade。细节见 `docs/iteration-3-library.md`。数值薪资/经验/日期规范化、跨来源场次归并、独立多连接并发性能仍未验收。
+
+### 24.10 2026-09-19 技术参考资料与答案任务
+
+新增0010—0012前向迁移，head为0012，49张app表。用户库不由本轮升级；0001—0009保持不变。
+
+- `document_versions.reference_metadata`：来源说明/URL、格式、授权说明、技术及版本快照，JSON对象且随版本不可变；不是全局可信度认证。
+- `document_segments`/`retrieval_chunks`：新增只适用于私人technical_reference的权限路径，要求片段无extraction_job_id；不扩大面经片段权限。检索仅当前有效文档版本，历史引用允许旧版本。
+- `answer_generation_jobs`：空间/所有者/题目及版本、配置及版本、提示词/检索版本、请求键/hash/预览hash、同意时间、状态/租约/一次尝试、用量/脱敏错误。活动题目唯一索引，用户请求键唯一；API仅可取消，成功由受限Worker函数完成。
+- `answer_job_sources`：任务允许的固定参考版本，三列复合FK指向实际document版本，插入时限定技术资料。
+- `answer_job_evidence`：任务实际证据chunk/hash/ordinal/E1—E8标识/得分；复合FK绑定sources及chunk内容hash，触发器核对片段来源版本。
+- `answer_versions`：增加generation_job_id、parent_version_id、revision_reason、coverage、client_request_id/request_hash；精确复合FK把生成任务与同一题目/版本绑定。原始生成版本按job唯一；修订请求键唯一。父版本同集合，正文和来源不可原地更新。
+- `answer_citations`：复用段落与真实chunk关联；触发器拒绝任务证据范围外的引用，核验状态默认pending。人工采用不是verified；修订全部保守重置pending。
+- 答案集合当前指针只由用户明确采用更新；生成草稿不自动替换当前答案。版本号包括已撤回/不可读版本，避免RLS隐藏历史造成编号重用。
+- 来源更新标记历史答案过期但保留旧引用；任一固定参考文档移除、题目无有效来源或被归并时，答案正文及引用不再可读。任务不含原文/答案自由文本副本，元数据可供诊断。
+- Worker无直接业务表权限；claim行锁/租约，finish空间锁→任务锁、令牌/依赖检查与原子发布。无付费自动重试；Redis唤醒可丢失。
+
+验证：隔离集群空库迁移、含0009合成旧数据升级/原文与数量保留/重复upgrade；独立两个Worker连接竞争只有一次领取，重复finish拒绝。技术资料与答案生命周期/RLS在真实SQL测试覆盖。正式人工质量评测、向量检索、生产负载/恢复仍未完成。

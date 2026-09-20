@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, RouterLink, useRoute } from 'vue-router'
 import { ApiError } from '@/services/liveApi'
+import LiveAnswerPanel from '@/components/LiveAnswerPanel.vue'
 import { employments, kinds, libraryApi, origins, recruitments, type Change, type LibraryQuestion, type QuestionDetail, type QuestionSource, type Term } from '@/services/libraryApi'
 const route = useRoute()
 const qid = String(route.params.id)
@@ -138,7 +139,7 @@ onBeforeUnmount(() => { active = false; window.removeEventListener('beforeunload
     <button v-if="!detail" class="button secondary" :disabled="busy" @click="run(load)">{{ busy ? '读取中…' : '重新加载' }}</button>
     <template v-if="detail">
       <div class="page-title"><div><div class="eyebrow">CANONICAL QUESTION · v{{ detail.version_no }}</div><h1>{{ detail.title }}</h1><div class="tag-row"><span class="tag green">{{ kinds[detail.question_kind] }}</span><span v-for="topic in detail.topic_labels" :key="topic" class="tag">{{ topic }}</span></div></div><button class="button secondary" :disabled="busy || dirty" @click="startEdit">修正标准题</button></div>
-      <p class="muted">这是用于学习的标准题。下面保留原始措辞与证据；当前没有生成参考答案。</p>
+      <p class="muted">这是用于学习的标准题。下面保留原始措辞与证据；技术参考答案在下方独立展示。</p>
       <button v-if="conflict" class="button secondary" :disabled="busy" @click="reloadPreserving">保留草稿并读取最新状态</button>
       <form v-if="editing" class="detail-panel" @submit.prevent="saveEdit">
         <h2>修正题目 · 追加版本</h2><fieldset :disabled="busy">
@@ -149,6 +150,7 @@ onBeforeUnmount(() => { active = false; window.removeEventListener('beforeunload
           <div class="form-actions"><button type="button" class="button secondary" @click="editing = false">取消</button><button class="button primary" :disabled="conflict">保存新版本</button></div>
         </fieldset>
       </form>
+      <LiveAnswerPanel :question-id="qid" :question-version="detail.version_no" />
       <section><h2>有效来源与分类</h2><p class="muted text-small">公司、岗位初始来自审核标签；统一别名需人工选择同一分类。未知不等于正式或社招。</p>
         <article v-for="source in detail.sources" :key="source.occurrence_id" class="detail-panel">
           <div class="tag-row"><span class="tag">{{ origins[source.question_origin] }}</span><span class="tag">{{ source.is_demo ? '演示材料' : '非演示材料' }}</span></div>
