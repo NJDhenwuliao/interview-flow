@@ -14,7 +14,10 @@ const error = ref('')
 const items = [
   { path: '/workspace', title: '工作台', icon: 'LayoutDashboard' },
   { path: '/materials', title: '面经资料', icon: 'FolderOpen' },
-  { path: '/explore', title: '题库学习', icon: 'BookOpen', planned: true },
+  { path: '/extractions', title: '整理与审核', icon: 'FileText' },
+  { path: '/explore', title: '个人题库', icon: 'BookOpen' },
+  { path: '/references', title: '参考资料', icon: 'FileText' },
+  { path: '/settings', title: '模型设置', icon: 'Settings' },
   { path: '/interviews', title: '模拟面试', icon: 'UsersRound', planned: true },
   { path: '/learning', title: '学习复盘', icon: 'ChartNoAxesCombined', planned: true },
 ]
@@ -54,7 +57,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <RouterView v-if="!auth.user || route.path === '/login'" />
+  <RouterView v-if="route.path === '/login'" />
+  <div v-else-if="!auth.user" class="empty-state" role="status">正在确认登录状态…</div>
   <div v-else class="app-shell">
     <button v-if="menu" class="nav-backdrop" aria-label="关闭导航" @click="menu = false" />
     <aside :class="['sidebar', { 'is-open': menu }]">

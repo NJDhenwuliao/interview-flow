@@ -31,3 +31,4 @@ playwright-report/
 *.sqlite
 *.sqlite3
 uploads/
+.test-pg-*/

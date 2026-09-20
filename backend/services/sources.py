@@ -16,8 +16,11 @@ DETAIL = SUMMARY.replace("v.version_no FROM", "v.version_no,v.raw_text FROM")
 
 
 def payload_hash(payload) -> str:
+    data = payload.model_dump(mode="json")
+    if data.get("allow_duplicate") is False:
+        data.pop("allow_duplicate")  # Preserve request hashes issued before migration 0008.
     return hashlib.sha256(json.dumps(
-        payload.model_dump(mode="json"), ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        data, ensure_ascii=False, sort_keys=True, separators=(",", ":")
     ).encode()).hexdigest()
 
 
@@ -98,6 +101,16 @@ class SourceService:
         with self.db.authenticated(token) as (c, _):
             return get_detail(c, document_id)
 
+    @staticmethod
+    def _duplicates(c, body):
+        return [dict(r) for r in c.execute(text(SUMMARY + """ AND v.content_hash=:hash AND v.raw_text=:body
+          ORDER BY d.created_at,d.id LIMIT 20"""),
+          {"hash": hashlib.sha256(body.encode()).hexdigest(), "body": body}).mappings()]
+
+    def duplicates(self, token, body):
+        with self.db.authenticated(token) as (c, _):
+            return {"items": self._duplicates(c, body)}
+
     def versions(self, token: str | None, document_id: UUID, page: int) -> dict:
         with self.db.authenticated(token) as (c, _):
             get_detail(c, document_id)
@@ -124,6 +137,8 @@ class SourceService:
             prior = replay(c, identity, key, "source.create", digest)
             if prior:
                 return prior
+            if not payload.allow_duplicate and self._duplicates(c, payload.raw_text):
+                raise ApiError(409, "SOURCE_DUPLICATE", "个人资料库已有相同正文；请查看已有资料，或明确确认保留副本")
             document_id = c.scalar(text("""INSERT INTO app.documents
               (workspace_id,owner_user_id,title,document_kind,source_type,license_state,
                authorization_ack_at,is_demo)
@@ -169,7 +184,7 @@ class SourceService:
         with self.db.authenticated(token) as (c, identity):
             lock_workspace(c, identity)
             current = c.execute(text("""SELECT row_version,deleted_at FROM app.documents
-              WHERE id=:id FOR UPDATE"""), {"id": document_id}).mappings().first()
+              WHERE id=:id AND document_kind='interview_experience' FOR UPDATE"""), {"id": document_id}).mappings().first()
             if not current:
                 raise ApiError(404, "SOURCE_NOT_FOUND", "资料不存在")
             if current["deleted_at"]:

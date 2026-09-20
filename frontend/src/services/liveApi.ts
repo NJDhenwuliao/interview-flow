@@ -33,6 +33,7 @@ export interface SourceCreate {
   raw_text: string
   is_demo: boolean
   authorization_ack: true
+  allow_duplicate?: boolean
 }
 export interface SourceUpdate { title: string; raw_text: string; row_version: number }
 
@@ -44,14 +45,14 @@ export class ApiError extends Error {
 
 export async function request<T>(
   path: string,
-  options: { method?: string; body?: unknown; signal?: AbortSignal; key?: string } = {},
+  options: { method?: string; body?: unknown; signal?: AbortSignal; key?: string; timeoutMs?: number } = {},
 ): Promise<T> {
   const method = options.method || 'GET'
   const headers: Record<string, string> = {}
   if (method !== 'GET') headers['X-InterviewFlow-Request'] = '1'
   if (options.body !== undefined) headers['Content-Type'] = 'application/json'
   if (options.key) headers['Idempotency-Key'] = options.key
-  const timeout = AbortSignal.timeout(20000)
+  const timeout = AbortSignal.timeout(options.timeoutMs ?? 20000)
   const response = await fetch(`/api/v1${path}`, {
     method, headers, credentials: 'same-origin', cache: 'no-store',
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
@@ -82,6 +83,7 @@ export const liveApi = {
     request<SourcePage>(`/sources?${new URLSearchParams({ page: String(page), page_size: '20', search })}`, { signal }),
   source: (id: string, signal?: AbortSignal) => request<SourceDetail>(`/sources/${encodeURIComponent(id)}`, { signal }),
   create: (body: SourceCreate, key: string) => request<SourceDetail>('/sources', { method: 'POST', body, key }),
+  duplicates: (body: SourceCreate) => request<{ items: SourceSummary[] }>('/sources/check-duplicate', { method: 'POST', body }),
   update: (id: string, body: SourceUpdate, key: string) =>
     request<SourceDetail>(`/sources/${encodeURIComponent(id)}`, { method: 'PATCH', body, key }),
   remove: (id: string, version: number) =>
