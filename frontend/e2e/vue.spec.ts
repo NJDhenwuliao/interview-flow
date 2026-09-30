@@ -119,7 +119,9 @@ test('desktop and mobile visual states have no page overflow or runtime errors',
       '/settings',
     ]) {
       await page.goto(path)
-      await expect(page.locator('main h1').first()).toBeVisible()
+      if (path === '/settings') {
+        await expect(page.getByRole('dialog', { name: '模型设置', exact: true })).toBeVisible()
+      } else await expect(page.locator('main h1').first()).toBeVisible()
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
         `${path} at ${width}px`,

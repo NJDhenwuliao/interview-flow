@@ -22,6 +22,7 @@ test-results/
 playwright-report/
 
 # Private credentials, local data and database backups
+.local-backups/
 *.pem
 *.key
 *.p12

@@ -5,6 +5,7 @@ import LiveAnswerPanel from '../LiveAnswerPanel.vue'
 import { answerApi, type Answer } from '@/services/answerApi'
 import { extractionApi } from '@/services/extractionApi'
 import { ApiError } from '@/services/liveApi'
+import { retrievalApi } from '@/services/retrievalApi'
 
 vi.mock('@/services/answerApi', async original => {
   const actual = await original<typeof import('@/services/answerApi')>()
@@ -14,6 +15,9 @@ vi.mock('@/services/answerApi', async original => {
   } }
 })
 vi.mock('@/services/extractionApi', () => ({ extractionApi: { models: vi.fn() } }))
+vi.mock('@/services/retrievalApi', () => ({ retrievalApi: {
+  configs: vi.fn().mockResolvedValue([]), createPreview: vi.fn(), preview: vi.fn(), previews: vi.fn(),
+} }))
 const metadata = { content_format: 'plain' as const, source_url: '', source_note: '自编', technology: '数据库', tech_version: '', license_note: '自编' }
 const sample = (): Answer => ({
   id: 'a', version_no: 1, row_version: 1, review_state: 'pending', is_current: false, stale: false,
@@ -71,10 +75,13 @@ describe('versioned reference answers', () => {
     vi.mocked(answerApi.references).mockResolvedValue({ items: [{
       id: 'r', title: '参考文档', version_no: 1, version_id: 'v', row_version: 1, is_demo: true, metadata,
     }], has_more: false, page: 1 })
-    vi.mocked(extractionApi.models).mockResolvedValue([{ id: 'm', name: '模型', provider: 'deepseek', model: 'deepseek-chat',
+    vi.mocked(extractionApi.models).mockResolvedValue([{ id: 'm', name: '模型', provider: 'deepseek',
+      base_url:'https://api.deepseek.com', model: 'deepseek-chat',
       key_hint: '***', enabled: true, is_default: true, row_version: 1 }])
-    vi.mocked(answerApi.preview).mockResolvedValue({ question_id: 'q', question_version_id: 'v', preview_hash: 'abc',
-      character_count: 6, evidence: sample().evidence, can_generate: true })
+    vi.mocked(retrievalApi.createPreview).mockResolvedValue({ id: 'p' })
+    vi.mocked(retrievalApi.preview).mockResolvedValue({ id: 'p', status: 'ready', question_id: 'q', question_version_id: 'v', preview_hash: 'abc',
+      character_count: 6, evidence: sample().evidence, can_generate: true, requested_strategy: 'keyword',
+      effective_strategy: 'keyword', fallback_reason: null, error_code: null, expires_at: new Date(Date.now()+1800000).toISOString() })
     await wrapper.findAll('button').find(b => b.text() === '生成答案')!.trigger('click'); await flushPromises()
     await wrapper.find('input[type=checkbox]').setValue(true)
     await wrapper.findAll('button').find(b => b.text().startsWith('预览参考片段'))!.trigger('click'); await flushPromises()
@@ -83,6 +90,9 @@ describe('versioned reference answers', () => {
     await wrapper.findAll('input[type=checkbox]')[1]!.setValue(true)
     vi.mocked(answerApi.generate).mockRejectedValue(new Error('响应中断'))
     await generate().trigger('click'); await flushPromises()
+    expect(vi.mocked(answerApi.generate).mock.calls[0]![1]).toEqual({
+      preview_id: 'p', preview_hash: 'abc', model_config_id: 'm', model_config_version: 1, consent: true,
+    })
     const firstKey = vi.mocked(answerApi.generate).mock.calls[0]![2]
     await generate().trigger('click'); await flushPromises()
     expect(vi.mocked(answerApi.generate).mock.calls[1]![2]).toBe(firstKey)

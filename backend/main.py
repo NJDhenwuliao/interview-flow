@@ -32,6 +32,11 @@ from .services.references import ReferenceService
 from .services.retrieval import RetrievalService
 from .services.answer_jobs import AnswerJobService
 from .services.answers import AnswerService
+from .embedding_gateway import EmbeddingGateway
+from .services.embedding_configs import EmbeddingConfigService
+from .services.embedding_jobs import EmbeddingJobService
+from .services.retrieval_previews import RetrievalPreviewService
+from .retrieval_routes import retrieval_router
 
 logger = logging.getLogger("interviewflow")
 
@@ -46,6 +51,7 @@ def create_app(settings: Settings | None = None, *, database=None, limiter=None)
         rates = limiter or RateLimiter(config)
         signal = TaskSignal(config)
         answer_signal = TaskSignal(config, purpose="answer")
+        retrieval_signal = TaskSignal(config, purpose="retrieval")
         try:
             try:
                 await to_thread.run_sync(db.verify_runtime)
@@ -65,16 +71,22 @@ def create_app(settings: Settings | None = None, *, database=None, limiter=None)
             application.state.retrieval = RetrievalService(db)
             application.state.answer_jobs = AnswerJobService(db, answer_signal)
             application.state.answers = AnswerService(db)
+            application.state.embedding_gateway = EmbeddingGateway(application.state.gateway.vault)
+            application.state.embedding_configs = EmbeddingConfigService(db, application.state.embedding_gateway)
+            application.state.embedding_jobs = EmbeddingJobService(db, retrieval_signal)
+            application.state.retrieval_previews = RetrievalPreviewService(db, retrieval_signal)
             yield
         finally:
             await to_thread.run_sync(db.close)
             await to_thread.run_sync(rates.close)
             await to_thread.run_sync(signal.close)
             await to_thread.run_sync(answer_signal.close)
+            await to_thread.run_sync(retrieval_signal.close)
 
     application = FastAPI(title="InterviewFlow API", version="0.3.0", lifespan=lifespan)
     application.include_router(extraction_router(config))
     application.include_router(answer_router(config))
+    application.include_router(retrieval_router(config))
     application.add_middleware(RequestGuard, settings=config)
     application.add_middleware(TrustedHostMiddleware, allowed_hosts=list(config.allowed_hosts))
 

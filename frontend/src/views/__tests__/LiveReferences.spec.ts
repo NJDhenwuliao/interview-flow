@@ -7,6 +7,10 @@ import { answerApi } from '@/services/answerApi'
 vi.mock('@/services/answerApi', () => ({ answerApi: {
   references: vi.fn(), reference: vi.fn(), versions: vi.fn(), chunks: vi.fn(), saveReference: vi.fn(),
 } }))
+vi.mock('@/services/retrievalApi', () => ({ retrievalApi: {
+  configs: vi.fn().mockResolvedValue([]),
+  indexStatus: vi.fn().mockResolvedValue({ indexes: [], latest_job_id: null }),
+} }))
 afterEach(() => { vi.clearAllMocks(); vi.unstubAllGlobals() })
 const metadata = { content_format: 'plain' as const, source_url: '', source_note: '',
   technology: '', tech_version: '', license_note: '自编' }

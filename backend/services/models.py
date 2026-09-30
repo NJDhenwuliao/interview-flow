@@ -4,7 +4,7 @@ from ..errors import ApiError
 from ..extraction_schema import ModelInput, ModelUpdate
 from .sources import lock_workspace
 
-PUBLIC_FIELDS = "id,name,provider,model,key_hint,enabled,is_default,row_version,created_at"
+PUBLIC_FIELDS = "id,name,provider,model,base_url,key_hint,enabled,is_default,row_version,created_at"
 
 
 class ModelService:
@@ -36,20 +36,22 @@ class ModelService:
                     WHERE is_default AND (CAST(:id AS uuid) IS NULL OR id<>CAST(:id AS uuid))"""), {"id": str(config_id) if config_id else None})
             params = {
                 "workspace": who["workspace_id"], "owner": who["user_id"], "name": payload.name,
-                "provider": payload.provider, "model": payload.model, "secret": encrypted,
+                "provider": payload.provider, "model": payload.model, "base_url": payload.base_url,
+                "secret": encrypted,
                 "hint": f"••••{secret[-4:]}" if secret else None, "default": payload.is_default,
             }
             if config_id:
                 params.update(id=config_id, enabled=payload.enabled)
                 if payload.is_default and not payload.enabled:
                     raise ApiError(422, "INVALID_INPUT", "停用的配置不能设为默认")
-                row = c.execute(text(f"""UPDATE app.model_configs SET name=:name,
+                row = c.execute(text(f"""UPDATE app.model_configs SET name=:name,provider=:provider,
+                    model=:model,base_url=:base_url,
                     key_ciphertext=COALESCE(:secret,key_ciphertext),key_hint=COALESCE(:hint,key_hint),
                     enabled=:enabled,is_default=:default WHERE id=:id RETURNING {PUBLIC_FIELDS}"""), params)
             else:
                 row = c.execute(text(f"""INSERT INTO app.model_configs
-                    (workspace_id,owner_user_id,name,provider,model,key_ciphertext,key_hint,is_default)
-                    VALUES (:workspace,:owner,:name,:provider,:model,:secret,:hint,:default)
+                    (workspace_id,owner_user_id,name,provider,model,base_url,key_ciphertext,key_hint,is_default)
+                    VALUES (:workspace,:owner,:name,:provider,:model,:base_url,:secret,:hint,:default)
                     RETURNING {PUBLIC_FIELDS}"""), params)
             return dict(row.mappings().one())
 
@@ -69,7 +71,7 @@ class ModelService:
 
     def probe(self, token, config_id):
         with self.db.authenticated(token) as (c, _):
-            row = c.execute(text("""SELECT provider,model,key_ciphertext FROM app.model_configs
+            row = c.execute(text("""SELECT provider,model,base_url,key_ciphertext FROM app.model_configs
                 WHERE id=:id AND enabled AND deleted_at IS NULL"""), {"id": config_id}).mappings().first()
             if not row:
                 raise ApiError(404, "MODEL_NOT_FOUND", "模型配置不存在或已停用")

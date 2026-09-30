@@ -1284,3 +1284,25 @@ RLS来源链与领域发布策略见0007及 `docs/iteration-2-extraction.md`。�
 - Worker无直接业务表权限；claim行锁/租约，finish空间锁→任务锁、令牌/依赖检查与原子发布。无付费自动重试；Redis唤醒可丢失。
 
 验证：隔离集群空库迁移、含0009合成旧数据升级/原文与数量保留/重复upgrade；独立两个Worker连接竞争只有一次领取，重复finish拒绝。技术资料与答案生命周期/RLS在真实SQL测试覆盖。正式人工质量评测、向量检索、生产负载/恢复仍未完成。
+
+### 24.11 2026-09-20 外部Embedding与固定检索预览
+
+新增0013—0015，当前55张app表；0001—0012不变，未升级用户5432库。完整运行/API/生命周期说明见 `docs/iteration-4b-retrieval.md`，具体DDL以迁移为准。
+
+- `embedding_configs`：UUID主键、workspace/owner、provider/model/embedding_space复合FK、密文和脱敏提示、enabled/deleted_at、row_version。与聊天配置分表；模型/空间不可通过普通配置编辑跨空间改写。
+- `embedding_jobs`：UUID任务、文档/原文版本、配置ID/版本、空间/index代次、用户请求键及payload_hash、consent_at、状态/租约、用量/错误/时间与row_version。同文档最多一个活动任务；复合FK确保index与文档版本/空间一致。
+- `embedding_job_items`：任务/文档版本/chunk/hash/ordinal/status/attempts；chunk正文由不可变检索片段引用，不写入任务快照。每个片段本任务最多一次模型尝试，只有已成功入库的同空间向量可复用。
+- `retrieval_indexes`新增文档ID/版本复合FK，corpus_key为稳定文档ID。使用现有generation/state/space字段；分批完成后验证全量，再原子retire旧代次/activate新代次。当前以私有文档作用域精确cosine扫描，不引入ANN。
+- `retrieval_previews`：题目/版本、用户幂等键/hash、requested/effective策略与降级原因、配置版本/空间、技术约束、查询词项、租约/一次尝试、期限、证据hash和字符数。关键词无配置/无外发同意；远程策略要求完整配置和同意时间，不能半空。
+- `retrieval_preview_sources`：固定参考版本及可空index代次；触发器约束索引属于对应资料版本/空间；只允许技术参考资料。`retrieval_preview_evidence`：chunk/hash、资料版本、E1—E8标签/顺序/得分，不存全文副本。
+- `answer_generation_jobs.retrieval_preview_id`可空，四列FK固定同空间同题同版本。生成前验证未过期、依赖可见、hash与model配置版本；来源和证据触发器拒绝与预览不一致的清单。旧答案任务不回填虚假预览。
+- API角色不能直接写向量/激活索引；Worker通过窄函数读取领取输入与写结果。新增6表全部FORCE RLS；删除或撤销依赖后证据不可读，任务元数据用于诊断，不向API返回向量数值。
+- 过期预览不能用于新生成，但不是自动物理删除；已绑定答案的快照保留。无自动清理/物理向量删除任务，清理设计与保留限制见4B文档。凭据删除清空密文，已成功建立的向量并非凭据子资源，不自动删除。
+
+验证：134后端测试（含77真实SQL）、42前端测试、空库迁移、带0012合成数据前向升级与重复upgrade、独立双连接领取/重复完成拒绝。默认评测跑真实关键词SQL；没有真实提供商向量或答案质量指标。云端模型别名没有可固定权重revision，后续版本漂移需新建空间，不承诺自动检测。
+
+### 24.12 2026-09-29 用户自定义 OpenAI 兼容端点
+
+0016在不改已执行迁移的前提下为`model_configs`和`embedding_configs`增加`base_url`，为Embedding配置增加实际`dimensions`和`request_dimensions`；历史固定端点记录通过迁移默认值保留。聊天配置可改名称/地址/模型/Key，版本号使既有待执行任务失效；Embedding配置的地址、模型、维度、请求方式在创建后不可原地改变，需新建配置和重新索引。`embedding_spaces`按规范化端点、模型、维度和参数方式生成独立标识，同维数的其他模型也不能混用；数据库复合外键约束配置与空间的模型及维度匹配。目录按所属用户过滤新空间。
+
+Worker窄领取函数附加对应URL/维度/请求方式；检索向量维度由空间元数据校验，不再固定1024。URL仅允许公网HTTPS标准端口和有限路径；实际请求解析全部DNS结果并固定到已校验IP，同时保留原域名用于Host/SNI/证书验证、禁用代理和跳转。客户端仍须明确同意每次外发/费用，模型Key以既有密文存储。服务别名指向不同权重无法自动检测；Embedding资料与查询可能在提供商权重漂移时不兼容，须人为新建空间并重建。尚未实际调用第三方或升级用户5432数据库；参见`backend/README.md`第12节。

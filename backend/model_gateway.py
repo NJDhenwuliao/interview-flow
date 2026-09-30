@@ -1,4 +1,4 @@
-"""One explicitly supported provider, bounded IO, encrypted per-user keys."""
+"""Bounded OpenAI-compatible chat completions with encrypted per-user keys."""
 
 import json
 from pathlib import Path
@@ -9,6 +9,7 @@ import httpx
 
 from .errors import ApiError
 from .extraction_schema import ExtractionResult, validate_evidence
+from .openai_compatible import endpoint, pinned_request
 
 ENDPOINT = "https://api.deepseek.com/chat/completions"
 
@@ -41,8 +42,10 @@ class ModelGateway:
         self.transport = transport  # Only injected by offline tests, never from API input.
 
     def call(self, config: dict, messages: list, *, probe=False) -> tuple[str, dict]:
-        if config["provider"] != "deepseek" or config["model"] != "deepseek-chat":
-            raise ApiError(422, "MODEL_UNSUPPORTED", "当前只支持 DeepSeek deepseek-chat")
+        if config["provider"] not in ("deepseek", "openai_compatible"):
+            raise ApiError(422, "MODEL_UNSUPPORTED", "不支持的聊天模型协议")
+        base_url = config.get("base_url") or "https://api.deepseek.com"
+        target, host_headers, extensions = pinned_request(endpoint(base_url, "chat/completions"), self.transport)
         key = self.vault.decrypt(config["key_ciphertext"])
         started = time.monotonic()
         measured = {}
@@ -54,8 +57,8 @@ class ModelGateway:
             # No automatic retries, redirects or environment proxy credentials.
             with httpx.Client(timeout=httpx.Timeout(12 if probe else 60, connect=5),
                               trust_env=False, follow_redirects=False, transport=self.transport) as client:
-                with client.stream("POST", ENDPOINT, headers={"Authorization": f"Bearer {key}"},
-                                   json=payload) as response:
+                with client.stream("POST", target, headers={**host_headers, "Authorization": f"Bearer {key}"},
+                                   extensions=extensions, json=payload) as response:
                     if response.status_code != 200:
                         status = response.status_code
                         code = "MODEL_AUTH_FAILED" if status in (401, 403) else (

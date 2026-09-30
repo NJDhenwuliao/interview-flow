@@ -4,6 +4,8 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate, RouterLink, useRoute, useRoute
 import ExtractionEditor from '@/components/ExtractionEditor.vue'
 import { ApiError, liveApi, type SourceDetail } from '@/services/liveApi'
 import { extractionApi, jobLabels, type ExtractionResult, type Job, type JobDetail, type ModelConfig } from '@/services/extractionApi'
+import { useModelConfigUpdates, useModelSettings } from '@/composables/useModelSettings'
+const openModelSettings = useModelSettings()
 const route = useRoute()
 const router = useRouter()
 const models = ref<ModelConfig[]>([])
@@ -26,6 +28,20 @@ let active = true
 let generation = 0
 let timer: ReturnType<typeof setTimeout> | undefined
 let attempt: { fingerprint: string; key: string } | null = null
+let modelSequence = 0
+async function refreshModels() {
+  const sequence = ++modelSequence
+  const configs = await extractionApi.models()
+  if (!active || sequence !== modelSequence) return
+  const previous = models.value.find(m => m.id === selectedModel.value)
+  models.value = configs.filter(m => m.enabled)
+  const current = models.value.find(m => m.id === selectedModel.value)
+  if (!current) selectedModel.value = models.value.find(m => m.is_default)?.id || models.value[0]?.id || ''
+  if (!current || previous?.row_version !== current.row_version) { consent.value = false; attempt = null }
+}
+useModelConfigUpdates('chat', () => {
+  void refreshModels().catch(e => { if (active) error.value = message(e) })
+})
 const sourceId = () => typeof route.query.source === 'string' ? route.query.source : ''
 const jobId = () => typeof route.query.job === 'string' ? route.query.job : ''
 const message = (e: unknown) => e instanceof Error ? e.message : '操作失败，请重试'
@@ -64,10 +80,8 @@ async function load() {
   consent.value = false; conflict.value = false; snapshot.value = ''; error.value = ''
   busy.value = true
   try {
-    const [configs, original] = await Promise.all([extractionApi.models(), sourceId() ? liveApi.source(sourceId()) : Promise.resolve(null)])
+    const [, original] = await Promise.all([refreshModels(), sourceId() ? liveApi.source(sourceId()) : Promise.resolve(null)])
     if (!active || g !== generation) return
-    models.value = configs.filter(m => m.enabled)
-    selectedModel.value = models.value.find(m => m.is_default)?.id || models.value[0]?.id || ''
     source.value = original
     await Promise.all([list(), loadDetail()])
   } catch (e) { if (active && g === generation) error.value = message(e) }
@@ -131,13 +145,13 @@ onBeforeUnmount(() => { active = false; generation++; clearTimeout(timer); windo
 </script>
 <template>
   <div class="page">
-    <div class="page-title"><div><div class="eyebrow">EXTRACT · REVIEW · PUBLISH</div><h1>面经整理与审核</h1><p>AI 负责初步整理，你确认事实。未审核的结果不会进入题库。</p></div><RouterLink to="/settings" class="button secondary">模型设置</RouterLink></div>
+    <div class="page-title"><div><div class="eyebrow">EXTRACT · REVIEW · PUBLISH</div><h1>面经整理与审核</h1><p>AI 负责初步整理，你确认事实。未审核的结果不会进入题库。</p></div><button class="button secondary" @click="openModelSettings">模型设置</button></div>
     <p v-if="error" class="error-text" role="alert">{{ error }}</p><p v-if="notice" class="notice" role="status">{{ notice }}</p>
     <section v-if="source" class="extraction-panel">
       <h2>{{ source.title }}</h2><p class="muted">原文 v{{ source.version_no }} · {{ source.raw_text.length }} 字符 · {{ source.is_demo ? '演示材料' : '私人资料' }}</p>
       <details><summary>查看将发送的完整原文</summary><pre>{{ source.raw_text }}</pre></details>
       <label class="field"><span>使用模型</span><select v-model="selectedModel" :disabled="busy"><option value="" disabled>请选择模型</option><option v-for="m in models" :key="m.id" :value="m.id">{{ m.name }} · {{ m.model }}</option></select></label>
-      <p v-if="!models.length"><RouterLink to="/settings">先添加可用的模型配置</RouterLink></p>
+      <p v-if="!models.length"><button class="button link" @click="openModelSettings">先添加可用的模型配置</button></p>
       <label class="check-label"><input v-model="consent" type="checkbox" :disabled="busy" />我同意将此版本完整原文发送给 DeepSeek，并承担可能产生的费用。超时不自动重试。</label>
       <div class="form-actions"><button class="button primary" :disabled="busy || !consent || !selectedModel || dirty" @click="create">确认发送并创建任务</button></div>
     </section>

@@ -1,16 +1,20 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import AppIcon from '@/components/AppIcon.vue'
 import { useAppStore } from '@/stores/app'
 import { api } from '@/services/api'
 const store = useAppStore()
+defineProps<{ embedded?: boolean }>()
 const tab = ref('models')
 const busy = ref(false)
 const error = ref('')
 const form = reactive(
   store.data.model ? { ...store.data.model } : { name: '', model: '', baseUrl: '' },
 )
+const snapshot = ref(JSON.stringify(form))
+const dirty = computed(() => JSON.stringify(form) !== snapshot.value)
+defineExpose({ busy, dirty })
 async function save() {
   if (busy.value) return
   busy.value = true
@@ -23,6 +27,7 @@ async function save() {
     }
     await api.saveModel({ ...form })
     await store.refresh()
+    snapshot.value = JSON.stringify(form)
     store.notify('配置草稿已保存，尚未连接模型')
   } catch (e) {
     error.value = e instanceof Error ? e.message : '保存失败'
@@ -31,19 +36,22 @@ async function save() {
   }
 }
 async function remove() {
+  if (busy.value) return
+  busy.value = true
   try {
     await api.saveModel(null)
     await store.refresh()
     Object.assign(form, { name: '', model: '', baseUrl: '' })
+    snapshot.value = JSON.stringify(form)
     store.notify('配置草稿已移除')
   } catch (e) {
     error.value = String(e)
-  }
+  } finally { busy.value = false }
 }
 </script>
 <template>
-  <div class="page">
-    <div class="page-title">
+  <div :class="['page', { 'embedded-settings': embedded }]">
+    <div v-if="!embedded" class="page-title">
       <div>
         <div class="eyebrow">PREFERENCES</div>
         <h1>模型与隐私设置</h1>
@@ -156,3 +164,6 @@ async function remove() {
     </div>
   </div>
 </template>
+<style scoped>
+.embedded-settings { padding:0; }
+</style>

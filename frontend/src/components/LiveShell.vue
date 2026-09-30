@@ -1,23 +1,33 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import AppIcon from './AppIcon.vue'
 import { useAuthStore } from '@/stores/auth'
 import { liveApi } from '@/services/liveApi'
 import { sessionTabId } from '@/services/sessionEvents'
+import AccountMenu from './AccountMenu.vue'
+import ModelSettingsDialog from './ModelSettingsDialog.vue'
+import { useModelSettingsStore } from '@/stores/modelSettings'
+import { provideModelSettings } from '@/composables/useModelSettings'
 const auth = useAuthStore()
+const modelSettings = useModelSettingsStore()
+provideModelSettings(modelSettings)
 const route = useRoute()
 const router = useRouter()
 const menu = ref(false)
 const loggingOut = ref(false)
 const error = ref('')
+watch(() => auth.user?.id, () => {
+  modelSettings.hide()
+  menu.value = false
+  error.value = ''
+}, { flush: 'sync' })
 const items = [
   { path: '/workspace', title: '工作台', icon: 'LayoutDashboard' },
   { path: '/materials', title: '面经资料', icon: 'FolderOpen' },
   { path: '/extractions', title: '整理与审核', icon: 'FileText' },
   { path: '/explore', title: '个人题库', icon: 'BookOpen' },
   { path: '/references', title: '参考资料', icon: 'FileText' },
-  { path: '/settings', title: '模型设置', icon: 'Settings' },
   { path: '/interviews', title: '模拟面试', icon: 'UsersRound', planned: true },
   { path: '/learning', title: '学习复盘', icon: 'ChartNoAxesCombined', planned: true },
 ]
@@ -51,6 +61,7 @@ onMounted(() => {
   }
 })
 onBeforeUnmount(() => {
+  modelSettings.hide()
   window.removeEventListener('interviewflow:unauthorized', expired)
   channel?.close()
 })
@@ -70,22 +81,24 @@ onBeforeUnmount(() => {
         </RouterLink>
       </nav>
       <div class="sidebar-bottom">
-        <div class="profile"><span class="avatar">{{ auth.user.display_name.slice(0, 1) }}</span><span><strong>{{ auth.user.display_name }}</strong><small>个人空间 · 仅自己可见</small></span></div>
-        <button class="button secondary live-logout" :disabled="loggingOut" @click="logout">{{ loggingOut ? '正在退出…' : '退出登录' }}</button>
-        <p v-if="error" class="error-text" role="alert">{{ error }}</p>
+        <div class="workspace-privacy"><AppIcon name="ShieldCheck" /><span>个人工作空间<small>资料与密钥仅自己可见</small></span></div>
       </div>
     </aside>
     <div class="app-body">
       <header class="topbar">
         <div class="breadcrumbs"><button class="icon-button mobile-menu" aria-label="打开导航" @click="menu = true"><AppIcon name="Menu" /></button><span>个人空间</span><AppIcon name="ChevronRight" :size="14" /><strong>{{ route.meta.title }}</strong><span class="tag green">已连接后端</span></div>
-        <RouterLink to="/materials?import=1" class="button primary compact"><AppIcon name="Plus" :size="16" />录入面经</RouterLink>
+        <div class="header-actions">
+          <RouterLink to="/materials?import=1" class="button primary compact"><AppIcon name="Plus" :size="16" />录入面经</RouterLink>
+          <AccountMenu :key="auth.user.id" :display-name="auth.user.display_name" detail="个人空间 · 仅自己可见" can-logout :logging-out="loggingOut" @settings="modelSettings.show" @logout="logout" />
+        </div>
       </header>
-      <main id="main-content"><RouterView :key="auth.user.id + ':' + route.path" /></main>
+      <main id="main-content"><p v-if="error" class="logout-error error-text" role="alert">{{ error }}</p><RouterView :key="auth.user.id + ':' + route.path" /></main>
     </div>
+    <ModelSettingsDialog v-if="modelSettings.visible" :key="auth.user.id" />
   </div>
 </template>
 <style scoped>
-.live-logout { width: 100%; margin-top: 14px; }
 .main-nav small { margin-left: auto; font-size: 10px; }
-.profile strong { max-width: 130px; overflow: hidden; text-overflow: ellipsis; display: block; }
+.logout-error { padding:12px 24px; background:#fff0ef; }
+@media(max-width:600px) { .breadcrumbs > .tag { display:none; } }
 </style>
