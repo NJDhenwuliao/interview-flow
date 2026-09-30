@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReferenceIndexStatus from '@/components/ReferenceIndexStatus.vue'
 import { ref, onMounted, onBeforeUnmount, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
 import { answerApi, type Reference, type ReferenceSummary, type ReferenceInput, type ReferenceVersion, type Chunk } from '@/services/answerApi'
@@ -157,6 +158,7 @@ function moreChunks() {
           <p class="muted">{{ current.metadata.technology }} {{ current.metadata.tech_version }} · {{ current.metadata.source_note }}</p>
           <p>授权说明：{{ current.metadata.license_note }}</p>
           <p v-if="current.metadata.source_url" class="muted">出处：{{ current.metadata.source_url }}</p>
+          <ReferenceIndexStatus :key="current.id + ':' + current.version_id" :reference-id="current.id" />
           <pre class="source-text">{{ current.raw_text }}</pre>
           <details><summary>资料版本</summary>
             <button v-for="v in history" :key="v.id" class="button secondary" :disabled="busy" @click="run(async () => { const result = await answerApi.version(current!.id, v.version_no); if (active) historical = result })">v{{ v.version_no }}</button>

@@ -6,6 +6,7 @@ from fastapi import APIRouter, Header, Query, Request
 
 from .answer_schema import AnswerCreate, AnswerRevision, AnswerAction
 from .reference_schema import ReferenceInput, ReferenceUpdate, PreviewInput
+from .retrieval_schema import FixedAnswerCreate
 
 Page = Annotated[int, Query(ge=1, le=100000)]
 Key = Annotated[UUID, Header(alias="Idempotency-Key")]
@@ -62,7 +63,7 @@ def answer_router(config):
         return request.app.state.retrieval.preview(token(request), qid, payload)
 
     @router.post("/questions/{qid}/answer-jobs", status_code=202)
-    def create_job(qid: UUID, payload: AnswerCreate, request: Request, idempotency_key: Key):
+    def create_job(qid: UUID, payload: FixedAnswerCreate | AnswerCreate, request: Request, idempotency_key: Key):
         write(request)
         request.app.state.gateway.vault.cipher()
         return request.app.state.answer_jobs.create(token(request), qid, payload, idempotency_key)

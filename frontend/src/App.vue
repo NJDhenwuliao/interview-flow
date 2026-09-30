@@ -5,7 +5,13 @@ import AppIcon from './components/AppIcon.vue'
 import { useAppStore } from './stores/app'
 import { isMock } from './services/api'
 import LiveShell from './components/LiveShell.vue'
+import AccountMenu from './components/AccountMenu.vue'
+import ModelSettingsDialog from './components/ModelSettingsDialog.vue'
+import { useModelSettingsStore } from './stores/modelSettings'
+import { provideModelSettings } from './composables/useModelSettings'
 const store = useAppStore()
+const modelSettings = useModelSettingsStore()
+provideModelSettings(modelSettings)
 const route = useRoute()
 const menuOpen = ref(false)
 const nav = [
@@ -48,16 +54,7 @@ onMounted(() => { if (isMock) void store.load() })
         >
       </nav>
       <div class="sidebar-bottom">
-        <RouterLink
-          to="/settings"
-          :class="['settings-link', { active: route.path.startsWith('/settings') }]"
-          ><AppIcon name="Settings2" />模型与隐私设置</RouterLink
-        >
-        <div class="profile">
-          <span class="avatar">林</span
-          ><span><strong>林同学</strong><small>目标：Agent 开发工程师</small></span
-          ><span class="status-dot" title="本机工作空间" />
-        </div>
+        <div class="workspace-privacy"><AppIcon name="ShieldCheck" /><span>本机演示空间<small>示例用户与资料 · 未连接后端</small></span></div>
       </div>
     </aside>
     <div class="app-body">
@@ -76,9 +73,7 @@ onMounted(() => { if (isMock) void store.load() })
             ><AppIcon name="Play" :size="14" /><span>发起模拟面试</span></RouterLink
           ><RouterLink to="/materials?import=1" class="button primary compact"
             ><AppIcon name="Plus" :size="16" /><span>导入面经</span></RouterLink
-          ><RouterLink to="/settings" class="top-avatar" aria-label="个人设置"
-            ><AppIcon name="UserRound"
-          /></RouterLink>
+          ><AccountMenu display-name="林同学" detail="演示用户 · 本机示例空间" @settings="modelSettings.show" />
         </div>
       </header>
       <main id="main-content">
@@ -100,11 +95,12 @@ onMounted(() => { if (isMock) void store.load() })
           :to="item.path"
           :class="{ active: route.path.startsWith(item.path) }"
           ><AppIcon :name="item.icon" :size="20" /><span>{{ item.name }}</span></RouterLink
-        ><RouterLink to="/settings"
-          ><AppIcon name="Settings2" :size="20" /><span>设置</span></RouterLink
+        ><button @click="modelSettings.show"
+          ><AppIcon name="Settings2" :size="20" /><span>设置</span></button
         >
       </nav>
     </div>
+    <ModelSettingsDialog v-if="modelSettings.visible" />
     <div v-if="store.toast" class="toast" role="status">
       <AppIcon name="Check" />{{ store.toast }}
     </div>

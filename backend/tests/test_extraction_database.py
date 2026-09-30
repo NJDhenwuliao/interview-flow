@@ -82,6 +82,21 @@ class ExtractionDatabaseTests(unittest.TestCase):
         self.assert_status(409, lambda: self.models.save(self.ta,
             ModelUpdate(name="旧草稿", row_version=self.model["row_version"]), self.model["id"]))
 
+    def test_custom_chat_config_is_private_and_worker_receives_endpoint(self):
+        custom = self.models.save(self.ta, ModelInput(
+            name="我的模型", provider="openai_compatible",
+            base_url="https://api.example.com/v1", model="chosen-chat-model",
+            api_key="offline-only-key"))
+        self.assertEqual(custom["base_url"], "https://api.example.com/v1")
+        self.assertNotIn("key_ciphertext", custom)
+        self.assertEqual(self.models.list(self.tb), [])
+        self.model = custom
+        jid = self.create()
+        claimed = self.worker("SELECT app.claim_extraction()")
+        self.assertEqual(claimed["id"], str(jid))
+        self.assertEqual(claimed["base_url"], "https://api.example.com/v1")
+        self.assertEqual(claimed["model"], "chosen-chat-model")
+
     def test_job_idempotency_and_worker_boundary(self):
         key = uuid4()
         jid = self.create(key)

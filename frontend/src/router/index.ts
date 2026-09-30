@@ -1,6 +1,7 @@
-import { createRouter, createWebHistory } from 'vue-router'
+import { createRouter, createWebHistory, isNavigationFailure, NavigationFailureType } from 'vue-router'
 import { isMock } from '@/services/mode'
 import { useAuthStore } from '@/stores/auth'
+import { useModelSettingsStore } from '@/stores/modelSettings'
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
@@ -38,7 +39,8 @@ const router = createRouter({
     },
     {
       path: '/settings',
-      component: isMock ? () => import('@/views/SettingsView.vue') : () => import('@/views/LiveModelSettingsView.vue'),
+      // Compatibility entry: the guard below opens the modal on a business page.
+      component: { render: () => null },
       meta: { title: '设置' },
     },
     {
@@ -62,11 +64,29 @@ const router = createRouter({
     return saved || { top: 0 }
   },
 })
-router.beforeEach(async (to) => {
-  if (isMock) return to.path === '/login' ? '/explore' : true
-  const auth = useAuthStore()
-  await auth.ensure()
-  if (!auth.user && to.path !== '/login') return { path: '/login', query: { redirect: to.fullPath } }
-  if (auth.user && to.path === '/login') return '/materials'
+let pendingSettings = false
+router.beforeEach(async (to, from) => {
+  if (isMock) {
+    if (to.path === '/login') return '/explore'
+  } else {
+    const auth = useAuthStore()
+    await auth.ensure()
+    if (!auth.user && to.path !== '/login') return { path: '/login', query: { redirect: to.fullPath } }
+    if (auth.user && to.path === '/login') return '/materials'
+  }
+  // Preserve bookmarks and old links while keeping the business page underneath.
+  if (to.path === '/settings') {
+    pendingSettings = true
+    return from.matched.length && !['/login', '/settings'].includes(from.path)
+      ? from.fullPath : isMock ? '/explore' : '/materials'
+  }
+})
+router.afterEach((_to, _from, failure) => {
+  if (!pendingSettings) return
+  pendingSettings = false
+  // Opening before the redirect finishes would let the modal's busy guard block it.
+  if (!failure || isNavigationFailure(failure, NavigationFailureType.duplicated)) {
+    useModelSettingsStore().show()
+  }
 })
 export default router

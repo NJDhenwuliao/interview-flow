@@ -6,6 +6,7 @@ from uuid import UUID
 from pydantic import Field, SecretStr, field_validator, model_validator
 
 from .schemas import InputModel
+from .openai_compatible import BaseURL
 
 SCHEMA_VERSION = 1
 PROMPT_VERSION = "interview-extraction-v1"
@@ -13,10 +14,18 @@ PROMPT_VERSION = "interview-extraction-v1"
 
 class ModelInput(InputModel):
     name: str = Field(min_length=1, max_length=80)
-    provider: Literal["deepseek"] = "deepseek"
-    model: Literal["deepseek-chat"] = "deepseek-chat"
+    provider: Literal["openai_compatible", "deepseek"] = "deepseek"
+    base_url: BaseURL = "https://api.deepseek.com"
+    model: str = Field(default="deepseek-chat", min_length=1, max_length=200, pattern=r"^[A-Za-z0-9_./:-]+$")
     api_key: SecretStr = Field(min_length=8, max_length=512)
     is_default: bool = False
+
+    @model_validator(mode="after")
+    def compatible_provider(self):
+        if self.provider == "deepseek" and (self.base_url != "https://api.deepseek.com"
+                                             or self.model != "deepseek-chat"):
+            raise ValueError("legacy DeepSeek configuration must use its original endpoint and model")
+        return self
 
     @field_validator("name")
     @classmethod

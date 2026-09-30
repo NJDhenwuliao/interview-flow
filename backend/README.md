@@ -1,8 +1,8 @@
 # InterviewFlow：启动与验收
 
-更新：2026-09-19。代码实现账号、私有文本资料、模型配置、持久化抽取/审核，以及组合筛选、题目/分类纠错、同题人工归并、多来源题库和离线评测工具。未实现OCR、RAG、AI答案、自动语义归并或模拟面试。Mock仍独立保留。
+更新：2026-09-29。代码实现账号、私有文本资料、抽取/审核、目标化题库、技术参考资料、固定证据预览、版本化答案/引用，以及4B外部Embedding配置、索引任务和关键词/向量/混合检索。未实现OCR、收藏复习、选词问答、自动语义归并或模拟面试。Mock仍独立保留。
 
-用户已报告本机执行0006、配置应用角色和后端启动成功，尚未收到后续实机验收结果。当前API/Worker要求 **0009_text_segment_guard**；本轮只在隔离临时集群验证，**没有升级用户5432数据库，没有实际调用收费模型**。0007模型配置见第8节，目标化题库升级见第9节。以下命令均从 `D:\code3\MJAI` 执行。
+当前API/Worker要求 **0016_openai_compatible**。2026-09-29已按用户授权对本机5432的InterviewFlow完成备份与0015→0016前向升级；升级前后55张表行数及内容摘要一致，RLS与约束复查通过。本机无需再次升级，直接沿用现有API/Worker密码与加密主密钥。该机器运行前配置、备份位置和PyCharm步骤见 [本机运行配置](../docs/local-runtime-setup.md)；原4B功能验收流程为第11节，自定义兼容模型配置见第12节。以下命令均从 `D:\code3\MJAI` 执行。
 
 ## 1. 依赖
 
@@ -147,7 +147,7 @@ try {
 }
 ```
 
-本节最初对应0007；现在 `upgrade head` 会继续到 `0009_text_segment_guard (head)`。`interviewflow_app` 已启用则不用再次配置；之后只使用原来的APP_DB_PASSWORD。Worker密码由你设置，不会写入文件。角色已启用后只有明确更换密码才加 `--rotate`。
+本节最初对应0007；现在 `upgrade head` 会继续到 `0016_openai_compatible (head)`。`interviewflow_app` 已启用则不用再次配置；之后只使用原来的APP_DB_PASSWORD。Worker密码由你设置，不会写入文件。角色已启用后只有明确更换密码才加 `--rotate`。
 
 ### 加密主密钥：生成一次，API 与 Worker 共用
 
@@ -178,7 +178,7 @@ backend/.venv/Scripts/python -m backend.extraction_worker
 
 ### 页面操作与验收
 
-1. 前端用 `npm run dev:live`，登录后进入“模型设置”；添加 DeepSeek API Key，保存不收费。
+1. 前端用 `npm run dev:live`，登录后点击右上角头像 → “模型设置”；在弹窗添加聊天模型的名称、OpenAI兼容URL、模型名称和API Key，保存不收费。
 2. “测试连接”需要弹窗确认，会发送短测试消息，**可能计费**。这一步可跳过。
 3. 保存自编/获许可的面经 → 详情“AI 整理” → 核对原文和模型 → 勾选发送与费用同意 → 创建任务。
 4. 后台 Worker 读取任务，页面显示排队/运行/待审核；关闭网页不会取消任务。未启动 Worker 会一直排队。
@@ -187,7 +187,7 @@ backend/.venv/Scripts/python -m backend.extraction_worker
 7. 双标签审核冲突时先保留草稿并重新读取服务器状态，核对服务器草稿再提交；发布后为只读。修改原文后旧题隐藏，重新抽取新版本。
 8. 移除来源后任务详情与题目不可访问。取消只能丢弃结果，不能保证撤回远端请求或避免已产生费用。
 
-首批仅接入固定 DeepSeek 官方域名与 `deepseek-chat` 标识，未实测你账号的远端模型可用性/JSON输出效果；如果供应商改变模型别名，需要显式更新适配和迁移，不静默替换模型。暂不支持任意 URL、其他提供商、本地模型或模型效果保证。
+历史首批固定接入DeepSeek；目前也支持自定义公网HTTPS OpenAI兼容端点（见第12节），但未实测你账号的模型可用性或JSON输出效果。不支持内网/本地地址，也不保证第三方所有协议细节都兼容。
 
 ### 新增 API
 
@@ -223,7 +223,7 @@ try {
 }
 ```
 
-本节为0009题库版本历史说明。当前执行 `upgrade head` 的预期已更新为 `0012_answer_guards (head)`，见第10节。按原PyCharm配置重新启动API和Worker，前端仍 `npm run dev:live`。若尚未完成0007所需Worker角色/主密钥配置，仍需先完成第8节相应部分；不要通过跳过迁移、切换postgres运行API或放宽表权限绕开报错。
+本节为0009题库版本历史说明。当前执行 `upgrade head` 的预期为 `0016_openai_compatible (head)`，见第12节。按原PyCharm配置重新启动API和Worker，前端仍 `npm run dev:live`。若尚未完成0007所需Worker角色/主密钥配置，仍需先完成第8节相应部分；不要通过跳过迁移、切换postgres运行API或放宽表权限绕开报错。
 
 新增操作：
 
@@ -244,9 +244,9 @@ backend/.venv/Scripts/python -m backend.evaluation.extraction --self-check --spl
 
 24条合成标注尚待人工复核。自检不是模型质量测量，真实评测需另行确认费用；见 [评测基线记录](../docs/extraction-evaluation-baseline.md)。
 
-## 10. 参考资料与答案 v1：当前启动入口
+## 10. 参考资料与答案 v1：4A历史说明
 
-先停止API和两个Worker，备份自己的数据库；沿用第9节迁移命令执行 `upgrade head`，预期 `0012_answer_guards (head)`，49张app表。新增0010—0012；不修改已发布0001—0009，不需要新密码或新密钥变量。
+4A版本新增0010—0012，曾对应49张app表；当前请按第11节启动和验收。不要把历史head用于当前API。
 
 已有API和抽取Worker启动方式不变。另开一个终端或PyCharm运行配置：
 
@@ -285,3 +285,78 @@ backend/.venv/Scripts/python -m backend.evaluation.answers --self-check --split 
 ```
 
 自检不是模型成绩，12条合成草案尚未人工认证。完整接口、故障及删除边界见 [迭代4A说明](../docs/iteration-4a-answers.md)。本次未升级用户5432库、未调用付费模型；实机及真实效果由用户后续验收。
+
+## 11. 外部 Embedding 与固定预览：原 4B 验收流程
+
+4B新增0013—0015、6张表，0016升级配置；当前仍55张app表。新环境升级时先停止API及所有Worker，备份需要保留的数据，再使用第12节的管理员迁移命令。`upgrade head` / `current` 应显示 `0016_openai_compatible (head)`。**不要直接运行迁移env.py或服务模块文件**。用户5432已于2026-09-29备份并升级到0016，不需要再重复操作。
+
+无需安装torch、GPU运行时或本地Embedding模型，没有新增依赖。复用原持久 `MODEL_ENCRYPTION_KEY`，不重新生成；API、抽取/答案/检索Worker使用同一个主密钥。Embedding API Key通过登录后的“模型与密钥”页输入，后端加密保存，不写代码、环境示例或浏览器长期存储。与DeepSeek聊天密钥分别配置。
+
+保留API、抽取Worker、答案Worker；另开终端：
+
+```powershell
+cd D:\code3\MJAI
+backend/.venv/Scripts/python -m backend.retrieval_worker
+```
+
+PyCharm运行配置：
+
+- 解释器：`D:\code3\MJAI\backend\.venv\Scripts\python.exe`
+- 运行目标选“模块名称”：`backend.retrieval_worker`
+- 工作目录：`D:\code3\MJAI`
+- 环境变量沿用现有抽取Worker：`APP_DB_HOST/PORT/NAME`、`WORKER_DB_PASSWORD`、`MODEL_ENCRYPTION_KEY`及Redis设置。不要使用postgres账号运行Worker。
+- `--once`只处理一个预览或一批最多4片的索引，不代表完成整份长资料。
+- 正常运行Ctrl+C或PyCharm停止按钮退出。Redis是唤醒提示，PG任务不会因Redis缓存丢失而消失。
+
+使用顺序：
+
+1. 模型设置页新增独立的Embedding配置；当前支持用户填写受限制的公网HTTPS OpenAI兼容URL、模型和维度，旧硅基流动 `Qwen/Qwen3-Embedding-0.6B` / 1024维配置保留。保存不调用模型，见第12节。
+2. 在参考资料详情查看“语义索引”，选择Embedding配置并明确同意发送**本份资料**及可能产生费用，再点击建立索引。上传/编辑资料不会自动外发。
+3. 在题目详情选择参考范围和答案模型。关键词模式无需Embedding密钥；所有新预览都由检索Worker处理。向量/混合模式需先完成所选资料当前版本的同空间索引，并另行同意发送**题干**。
+4. 混合模式可勾选“索引未就绪则降级关键词”。这是整次降级，不会静默遗漏未索引资料；预览显示实际策略与原因。提供商超时/余额错误不会自动切换供应商或付费重试。
+5. 检查固定证据后，再勾选答案外发同意并生成。此时向聊天模型发送题目和证据；使用预览ID/哈希及答案配置版本，不重检索。预览可用期30分钟，题目/资料更新后需要重建。
+
+6. 网络中断后可刷新状态或“找回本题近期预览”，不会因轮询重发Embedding。超时标记“结果未知，可能计费”；主动重建索引只复用已成功入库的片段。
+
+最大值：每份资料80片、每外部批次4片；每用户3个活动索引任务/24小时20次索引提交、5个活动预览/24小时100次预览提交；失败和取消也计入。预览最多10份资料、8片、12000字符。仍沿用已有30次/日答案限额。使用量缺失标记未知，不提供虚构账单。
+
+删除参考资料后相关检索证据不可读；旧向量保留在数据库但不能通过正常检索访问。不是物理擦除，也无法追回外部服务已收到的内容。密钥删除不删除已完成向量；凭据版本变化使尚未完成的绑定任务失效。
+
+完整实现、API、保留期与效果限制见 [4B说明](../docs/iteration-4b-retrieval.md)。图片上传/OCR仍未实现，已作为后续独立切片记录；不能把截图直接提交给当前文字资料接口。
+
+## 12. 用户自定义 OpenAI 兼容模型（当前代码）
+
+0016 前向迁移让“模型与密钥”页分别填写**聊天**和 **Embedding** 的配置名称、API 基础 URL、模型名和 API Key；Embedding 还需填写实际输出维度（1–2000）及是否向接口发送 `dimensions` 参数。URL 只支持公网 HTTPS 443（可省略端口），例如 `https://api.openai.com/v1`。应用分别追加 `/chat/completions` 和 `/embeddings`；不要填写完整接口路径。保存配置不发请求；聊天连接测试、抽取、生成、建立索引和向量预览均可能产生费用，按页面分别确认。客户端的模型 Key 仍只经 API 加密入库，旧 DeepSeek/硅基流动配置保留。
+
+聊天兼容范围为 Chat Completions，抽取/答案要求模型返回有效 JSON；服务不支持 `response_format: json_object`、`max_tokens` 或返回其他内容时会给出失败反馈。Embedding 接受标准浮点数组，可选 `dimensions` 请求参数，校验响应实际维度、数值和顺序。模型别名若被供应商重新指向不同权重，系统无法自动识别；请新建 Embedding 配置并重建索引。Embedding 已建空间的 URL、模型、维度和参数方式不能原地修改，名称、密钥及启用状态可以修改。不同 URL、模型、维度和参数方式分别建空间，旧索引不混用；被删配置的向量不立即物理清除。
+
+自定义 URL 在请求时解析所有地址并拒绝非公网 IP；实际 TCP 连接固定到已检查 IP，通过原始域名作 Host、TLS SNI 和证书验证。禁用代理和重定向，不支持本机/内网 HTTP 兼容服务。这是公开互联网 HTTPS 接口的受控接入，并非声称所有第三方兼容服务均可用。避免使用会路由到非公网地址的分流 DNS；网络防火墙仍建议限制出站。
+
+**本机用户库已升级：**2026-09-29迁移前已备份并完成0015→0016升级，重复 `upgrade head` 后仍为 `0016_openai_compatible (head)`；没有调用真实模型，也未更换API/Worker数据库密码或模型加密主密钥。备份与行数/内容核查详见 [本机运行配置](../docs/local-runtime-setup.md) 第1节。以下命令仅供未来新环境或新迁移参考，本机当前无需再次运行。下次用户要求备份/升级时由助手代为执行。
+
+本机管理员备份与升级示例（只在已停 API/Worker 时执行；请在自己的 PowerShell 中输入密码，不要发送给聊天或提交到仓库）：
+
+```powershell
+cd D:\code3\MJAI
+$env:PGHOST='127.0.0.1'; $env:PGPORT='5432'
+$env:PGUSER='postgres'; $env:PGDATABASE='InterviewFlow'
+$credential=Get-Credential -UserName 'postgres' -Message 'PostgreSQL 迁移管理员密码'
+$env:PGPASSWORD=$credential.GetNetworkCredential().Password
+$credential=$null
+try {
+    New-Item -ItemType Directory -Force .\.local-backups | Out-Null
+    $archive=Join-Path (Resolve-Path .\.local-backups) "InterviewFlow-before-0016-$(Get-Date -Format yyyyMMdd-HHmmss).dump"
+    & 'D:\code2\pgsql\bin\pg_dump.exe' -h 127.0.0.1 -p 5432 -U postgres -d InterviewFlow -Fc -f $archive
+    if ($LASTEXITCODE -ne 0) { throw '备份失败；不要继续迁移' }
+    & 'D:\code2\pgsql\bin\pg_restore.exe' -l $archive | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw '归档目录读取失败；不要继续迁移' }
+    .\backend\.venv\Scripts\python.exe -m alembic -c backend/alembic.ini upgrade head
+    if ($LASTEXITCODE -ne 0) { throw '迁移失败；先检查错误' }
+    .\backend\.venv\Scripts\python.exe -m alembic -c backend/alembic.ini current
+    if ($LASTEXITCODE -ne 0) { throw '迁移版本校验失败' }
+} finally {
+    Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
+}
+```
+
+读取归档目录不是恢复演练；建议额外保存归档到仓库之外，并在独立环境演练恢复。

@@ -1,7 +1,7 @@
 import { request } from './liveApi'
 
 export interface ModelConfig {
-  id: string; name: string; provider: 'deepseek'; model: 'deepseek-chat'; key_hint: string
+  id: string; name: string; provider: string; model: string; base_url: string; key_hint: string
   enabled: boolean; is_default: boolean; row_version: number
 }
 export interface EvidenceField { value: string | null; evidence: string }

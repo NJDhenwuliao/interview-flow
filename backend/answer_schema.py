@@ -5,14 +5,14 @@ from pydantic import Field, model_validator
 
 from .reference_schema import PreviewInput
 from .schemas import InputModel
+from .extraction_schema import PaidConsent
 
 PROMPT_VERSION = "answer_v1"
 
 
-class AnswerCreate(PreviewInput):
+class AnswerCreate(PreviewInput, PaidConsent):
     preview_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
     model_config_id: UUID
-    consent: Literal[True]
 
 
 class AnswerSection(InputModel):

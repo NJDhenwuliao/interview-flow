@@ -10,6 +10,36 @@ from .references import reference_detail, digest
 RETRIEVAL_VERSION = "reference_lexical_v1"
 
 
+def rank_candidates(candidates: dict, strategy: str) -> list[dict]:
+    """Shared runtime/evaluation ranking; scores are ranks, not answer confidence."""
+    if strategy not in ("keyword", "vector", "hybrid"):
+        raise ValueError("Unknown retrieval strategy")
+    branches = ("keyword", "vector") if strategy == "hybrid" else (strategy,)
+    rows, scores = {}, {}
+    for branch in branches:
+        seen = set()
+        for rank, row in enumerate(candidates.get(branch, []), 1):
+            key = str(row["chunk_id"])
+            if key in seen:
+                continue
+            seen.add(key)
+            rows.setdefault(key, dict(row))
+            scores[key] = scores.get(key, 0.0) + (1 / (60 + rank) if strategy == "hybrid" else float(row["score"]))
+    ranked = sorted(rows, key=lambda key: (-scores[key], str(rows[key]["document_version_id"]),
+                                          rows[key]["ordinal"], key))
+    evidence, hashes, chars = [], set(), 0
+    for key in ranked:
+        row = rows[key]
+        if row["content_hash"] in hashes or chars + len(row["body"]) > MAX_EVIDENCE_CHARS:
+            continue
+        hashes.add(row["content_hash"])
+        chars += len(row["body"])
+        evidence.append({**row, "score": scores[key], "label": f"E{len(evidence)+1}"})
+        if len(evidence) == MAX_EVIDENCE_CHUNKS:
+            break
+    return evidence
+
+
 def preview(c, qid, payload):
     question = get_question(c, qid)
     qversion = c.scalar(text("SELECT current_version_id FROM app.questions WHERE id=:id"), {"id": qid})

@@ -6,7 +6,7 @@ from .app_config import Settings
 from .errors import ApiError
 from .security import token_hash, valid_token
 
-HEAD = "0012_answer_guards"
+HEAD = "0016_openai_compatible"
 
 
 class Database:

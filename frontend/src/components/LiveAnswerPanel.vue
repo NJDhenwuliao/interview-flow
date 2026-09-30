@@ -1,10 +1,14 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
-import { answerApi, answerJobLabels, type ReferenceSummary, type AnswerPreview, type AnswerJob, type AnswerSummary,
+import { answerApi, answerJobLabels, type ReferenceSummary, type AnswerJob, type AnswerSummary,
   type Answer, type Evidence, type AnswerResult } from '@/services/answerApi'
 import { extractionApi, type ModelConfig } from '@/services/extractionApi'
 import { ApiError } from '@/services/liveApi'
+import RetrievalPreviewPanel from './RetrievalPreviewPanel.vue'
+import type { RetrievalPreview } from '@/services/retrievalApi'
+import { useModelConfigUpdates, useModelSettings } from '@/composables/useModelSettings'
+const openModelSettings = useModelSettings()
 const props = defineProps<{ questionId: string; questionVersion?: number }>()
 const summaries = ref<AnswerSummary[]>([]), answerPage = ref(1), answerMore = ref(false)
 const answer = ref<Answer | null>(null), selectedEvidence = ref<Evidence | null>(null)
@@ -12,7 +16,7 @@ const expanded = ref(false), configuring = ref(false), editing = ref(false)
 const references = ref<ReferenceSummary[]>([]), refPage = ref(1), refMore = ref(false), refSearch = ref('')
 let appliedRefSearch = ''
 const selected = ref<string[]>([]), models = ref<ModelConfig[]>([]), modelId = ref('')
-const preview = ref<AnswerPreview | null>(null), consent = ref(false), job = ref<AnswerJob | null>(null)
+const preview = ref<RetrievalPreview | null>(null), consent = ref(false), job = ref<AnswerJob | null>(null)
 const technology = ref(''), techVersion = ref('')
 const busy = ref(false), error = ref(''), notice = ref(''), reason = ref('')
 const revision = ref<AnswerResult>({ coverage: 'complete', limitations: '', sections: [] })
@@ -23,6 +27,20 @@ let alive = true
 let pollTimer: ReturnType<typeof setTimeout> | null = null
 let retry: { signature: string; key: string } | null = null
 let detailSequence = 0
+let modelSequence = 0
+async function refreshModels() {
+  const sequence = ++modelSequence
+  const configs = await extractionApi.models()
+  if (!alive || sequence !== modelSequence) return
+  const previous = models.value.find(m => m.id === modelId.value)
+  models.value = configs.filter(c => c.enabled)
+  const current = models.value.find(c => c.id === modelId.value)
+  if (!current) modelId.value = models.value.find(c => c.is_default)?.id ?? models.value[0]?.id ?? ''
+  if (!current || current.row_version !== previous?.row_version) { consent.value = false; retry = null }
+}
+useModelConfigUpdates('chat', () => {
+  if (configuring.value) void refreshModels().catch(e => { if (alive) error.value = e instanceof Error ? e.message : '模型配置刷新失败' })
+})
 watch(selected, () => { preview.value = null; consent.value = false }, { deep: true })
 watch([technology, techVersion], () => { preview.value = null; consent.value = false })
 watch(modelId, () => { consent.value = false })
@@ -123,12 +141,10 @@ function expand() {
 }
 function configure() {
   void run(async () => {
-    const [refs, configs] = await Promise.all([answerApi.references(), extractionApi.models()])
+    const [refs] = await Promise.all([answerApi.references(), refreshModels()])
     if (!alive) return
     references.value = refs.items; refPage.value = 1; refMore.value = refs.has_more
     refSearch.value = ''; appliedRefSearch = ''
-    models.value = configs.filter(c => c.enabled)
-    modelId.value = models.value.find(c => c.is_default)?.id ?? models.value[0]?.id ?? ''
     configuring.value = true; preview.value = null; consent.value = false; retry = null
   })
 }
@@ -140,14 +156,12 @@ function searchReferences(more = false) {
       refPage.value = page.page; refMore.value = page.has_more }
   })
 }
-function getPreview() {
-  void run(async () => { const result = await answerApi.preview(props.questionId, selected.value, technology.value, techVersion.value)
-    if (alive) { preview.value = result; consent.value = false } })
-}
 function generate() {
   if (!preview.value || !consent.value || !modelId.value) return
-  const body = { reference_ids: [...selected.value], preview_hash: preview.value.preview_hash, model_config_id: modelId.value,
-    technology: technology.value, tech_version: techVersion.value, consent: true as const }
+  const model = models.value.find(m => m.id === modelId.value)
+  if (!model) return
+  const body = { preview_id: preview.value.id, preview_hash: preview.value.preview_hash, model_config_id: modelId.value,
+    model_config_version: model.row_version, consent: true as const }
   void run(async () => {
     const result = await answerApi.generate(props.questionId, body, keyFor(['generate', body]))
     if (!alive) return
@@ -224,15 +238,18 @@ function cite(label: string) { selectedEvidence.value = answer.value?.evidence.f
     <section v-if="configuring" class="generation-config">
       <h3>选择本次参考范围</h3>
       <label>模型<select v-model="modelId" :disabled="busy"><option disabled value="">请选择已配置的模型</option><option v-for="model in models" :key="model.id" :value="model.id">{{ model.name }} · {{ model.model }}</option></select></label>
+      <p v-if="models.find(m => m.id === modelId)" class="muted">生成时题目与证据接收地址：{{ models.find(m => m.id === modelId)?.base_url }}/chat/completions</p>
       <label>技术名称约束（可选，精确匹配）<input v-model="technology" maxlength="100" :disabled="busy" placeholder="留空表示不限制" /></label>
       <label>技术版本约束（可选，精确匹配）<input v-model="techVersion" maxlength="100" :disabled="busy" placeholder="不推断版本范围兼容性" /></label>
-      <p v-if="!models.length"><RouterLink to="/settings">先添加模型配置</RouterLink></p>
+      <p v-if="!models.length"><button class="button link" @click="openModelSettings">先添加模型配置</button></p>
       <form class="actions" @submit.prevent="searchReferences()"><input v-model="refSearch" placeholder="搜索参考资料" maxlength="120" /><button class="button secondary" :disabled="busy">搜索</button></form>
       <p class="muted">已选 {{ selected.length }}/10。<RouterLink to="/references">管理参考资料</RouterLink>。只发送预览中显示的证据片段。</p>
       <label v-for="ref in references" :key="ref.id" class="reference-option"><input v-model="selected" type="checkbox" :value="ref.id" :disabled="busy || (!selected.includes(ref.id) && selected.length >= 10)" />
         <span>{{ ref.title }} <small>v{{ ref.version_no }} · {{ ref.metadata.technology }} {{ ref.metadata.tech_version }}</small></span></label>
       <button v-if="refMore" class="button secondary" :disabled="busy" @click="searchReferences(true)">更多资料</button>
-      <button class="button secondary" :disabled="busy || !selected.length" @click="getPreview">预览参考片段（不调用模型）</button>
+      <RetrievalPreviewPanel :question-id="questionId" :question-version="questionVersion" :reference-ids="selected"
+        :technology="technology" :tech-version="techVersion" :disabled="busy"
+        @ready="value => { preview = value; consent = false }" />
       <div v-if="preview" class="preview">
         <p>找到 {{ preview.evidence.length }} 个片段，共 {{ preview.character_count }} 字符；字符数不是精确 token 估算。</p>
         <p v-if="!preview.can_generate" class="error-text">未找到相关证据。请补充资料，本次不会调用模型。</p>

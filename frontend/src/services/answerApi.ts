@@ -55,7 +55,7 @@ export const answerApi = {
   version: (id: string, number: number) => request<ReferenceVersion>(`/references/${id}/versions/${number}`),
   chunks: (id: string, page = 1, version?: number) => request<Page<Chunk>>(`/references/${id}/chunks?page=${page}${version ? '&version='+version : ''}`),
   preview: (id: string, reference_ids: string[], technology = '', tech_version = '') => request<AnswerPreview>(`/questions/${id}/answer-preview`, { method: 'POST', body: { reference_ids, technology, tech_version } }),
-  generate: (id: string, body: { reference_ids: string[]; preview_hash: string; model_config_id: string; consent: true; technology?: string; tech_version?: string }, key: string) =>
+  generate: (id: string, body: { preview_id: string; preview_hash: string; model_config_id: string; model_config_version: number; consent: true }, key: string) =>
     request<{ id: string }>(`/questions/${id}/answer-jobs`, { method: 'POST', body, key }),
   jobs: (id: string, page = 1) => request<Page<AnswerJob>>(`/questions/${id}/answer-jobs?page=${page}`),
   job: (id: string) => request<AnswerJob>(`/answer-jobs/${id}`),

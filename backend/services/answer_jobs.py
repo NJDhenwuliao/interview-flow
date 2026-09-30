@@ -3,8 +3,10 @@ from sqlalchemy import text
 from ..answer_schema import PROMPT_VERSION
 from ..errors import ApiError
 from .references import digest
-from .retrieval import preview, RETRIEVAL_VERSION
+from .retrieval import preview
 from .sources import lock_workspace
+from .retrieval_previews import fixed_preview
+from ..retrieval_schema import FixedAnswerCreate
 
 JOB_FIELDS = """id,question_id,status,row_version,created_at,updated_at,error_code,usage,
  provider,model,prompt_version,retrieval_version,attempts"""
@@ -26,7 +28,10 @@ class AnswerJobService:
                 if not previous["visible"]:
                     raise ApiError(410, "ANSWER_INPUT_REMOVED", "任务依赖已移除，不能重复创建")
                 return {"id": previous["id"]}
-            inputs = preview(c, qid, payload)
+            fixed = isinstance(payload, FixedAnswerCreate)
+            inputs = fixed_preview(c, payload.preview_id, require_ready=True) if fixed else preview(c, qid, payload)
+            if str(inputs["question_id"]) != str(qid):
+                raise ApiError(409, "PREVIEW_QUESTION_MISMATCH", "预览不属于当前题目")
             if inputs["preview_hash"] != payload.preview_hash:
                 raise ApiError(409, "PREVIEW_CHANGED", "题目或资料已变化，请重新预览并确认")
             if not inputs["evidence"]:
@@ -35,6 +40,8 @@ class AnswerJobService:
               WHERE id=:id AND enabled AND deleted_at IS NULL"""), {"id": payload.model_config_id}).mappings().first()
             if not config:
                 raise ApiError(404, "MODEL_NOT_FOUND", "模型配置不可用")
+            if fixed and config["row_version"] != payload.model_config_version:
+                raise ApiError(409, "VERSION_CONFLICT", "答案模型配置已修改，请重新确认")
             if c.scalar(text("""SELECT id FROM app.answer_generation_jobs WHERE question_id=:q
               AND status IN ('queued','running')"""), {"q": qid}):
                 raise ApiError(409, "ANSWER_JOB_EXISTS", "该题已有生成任务，请查看已有任务")
@@ -43,11 +50,12 @@ class AnswerJobService:
                 raise ApiError(429, "ANSWER_BUDGET_LIMIT", "最多5个活动答案任务、24小时30次提交，失败和取消也计入")
             jid = c.scalar(text("""INSERT INTO app.answer_generation_jobs
               (workspace_id,owner_user_id,question_id,question_version_id,model_config_id,config_version,
-               provider,model,client_request_id,payload_hash,preview_hash,prompt_version,retrieval_version)
-              VALUES(:w,:u,:q,:v,:config,:cv,:provider,:model,:key,:hash,:preview,:prompt,:retrieval) RETURNING id"""),
+               provider,model,client_request_id,payload_hash,preview_hash,prompt_version,retrieval_version,retrieval_preview_id)
+              VALUES(:w,:u,:q,:v,:config,:cv,:provider,:model,:key,:hash,:preview,:prompt,:retrieval,:pid) RETURNING id"""),
               {"w": who["workspace_id"], "u": who["user_id"], "q": qid, "v": inputs["question_version_id"],
                "config": config["id"], "cv": config["row_version"], "provider": config["provider"], "model": config["model"],
-               "key": key, "hash": hashed, "preview": inputs["preview_hash"], "prompt": PROMPT_VERSION, "retrieval": RETRIEVAL_VERSION})
+               "key": key, "hash": hashed, "preview": inputs["preview_hash"], "prompt": PROMPT_VERSION,
+               "retrieval": inputs["retrieval_version"], "pid": payload.preview_id if fixed else None})
             for source in inputs["sources"]:
                 c.execute(text("""INSERT INTO app.answer_job_sources(workspace_id,job_id,document_id,document_version_id)
                   VALUES(:w,:j,:document_id,:document_version_id)"""), {**source, "w": who["workspace_id"], "j": jid})

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref, watch, useId } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch, useId } from 'vue'
 import AppIcon from './AppIcon.vue'
 const props = defineProps<{ open: boolean; title: string; wide?: boolean }>()
 const emit = defineEmits<{ close: [] }>()
@@ -11,6 +11,7 @@ function sync() {
 }
 watch(() => props.open, sync)
 onMounted(sync)
+onBeforeUnmount(() => dialog.value?.close())
 </script>
 <template>
   <dialog

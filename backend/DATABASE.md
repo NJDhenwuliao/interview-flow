@@ -1,13 +1,13 @@
 # InterviewFlow 数据库运行说明
 
-> 2026-09-19 状态更新：当前API/Worker要求 `0012_answer_guards`，49张app表。0010—0012新增技术参考资料权限、答案任务与引用/版本关联及状态守卫。已在隔离临时集群验证，用户5432库未由本轮升级。已有环境见 [README.md](README.md) 第10节；模型/Worker初次配置仍见第8节。
+> 2026-09-29 状态更新：当前API/Worker要求 `0016_openai_compatible`，仍为55张app表。0016增加自定义公网HTTPS模型地址、动态Embedding维度和空间隔离；用户5432库已备份并从0015升级到0016，行数、内容摘要、RLS及约束核查通过。运行状态见 [本机运行配置](../docs/local-runtime-setup.md)，模型/Worker配置见README第8节。
 
 ## 当前落地范围
 
 本机数据库：`localhost:5432`，数据库名严格保留大小写 `InterviewFlow`，UTF-8。
 历史验证环境：PostgreSQL 18.3、pgvector 0.8.5、Python 3.13.5。当前已实现 Redis 限流/健康检查代码；本轮未做真实 Redis 联调。
 
-按照根目录 `SQL_Desgin.md` 第21节分阶段实施，迁移到0012后共 **49张app业务表**，另有 `public.alembic_version`：
+按照根目录 `SQL_Desgin.md` 第21节分阶段实施，迁移到0016后共 **55张app业务表**，另有 `public.alembic_version`：
 
 | 迁移 | 范围 |
 | --- | --- |
@@ -17,12 +17,16 @@
 | `0004_auth_rls` | 登录会话表、请求上下文函数、个人空间 RLS 策略 |
 | `0005_rls_function_grants` | 为 RLS 安全函数授予最小执行权限 |
 | `0006_private_workspace` | 非超级用户运行/认证函数角色、私有资料 RLS、幂等表、演示与授权确认字段 |
-| `0007_extraction`（用户库待执行） | 加密模型配置、持久化抽取任务、Worker窄函数/角色、来源关联的审核/题目权限 |
-| `0008_question_library`（本轮未执行到用户库） | 私人公司/岗位标签、提问分类版本、题库修改审计、标准题知识点、多来源可见性、发布撤回 |
-| `0009_text_segment_guard`（本轮未执行到用户库） | 分离图片与文本校验分支，避免批量文本入库触发无关图片表权限检查 |
-| `0010_reference_library`（本轮未执行到用户库） | 文档版本技术元数据、参考资料片段与关键词检索权限 |
-| `0011_reference_answers`（本轮未执行到用户库） | 3张答案任务/来源/证据表，答案版本关联、领取/发布函数与依赖RLS |
-| `0012_answer_guards`（本轮未执行到用户库） | 答案任务精确题目版本外键、状态与参考资料种类守卫 |
+| `0007_extraction`（用户库已执行） | 加密模型配置、持久化抽取任务、Worker窄函数/角色、来源关联的审核/题目权限 |
+| `0008_question_library`（用户库已执行） | 私人公司/岗位标签、提问分类版本、题库修改审计、标准题知识点、多来源可见性、发布撤回 |
+| `0009_text_segment_guard`（用户库已执行） | 分离图片与文本校验分支，避免批量文本入库触发无关图片表权限检查 |
+| `0010_reference_library`（用户库已执行） | 文档版本技术元数据、参考资料片段与关键词检索权限 |
+| `0011_reference_answers`（用户库已执行） | 3张答案任务/来源/证据表，答案版本关联、领取/发布函数与依赖RLS |
+| `0012_answer_guards`（用户库已执行） | 答案任务精确题目版本外键、状态与参考资料种类守卫 |
+| `0013_embedding_jobs`（用户库已执行） | 3表：独立Embedding配置、索引任务与片段进度；复用既有向量空间/向量/索引表；窄Worker函数 |
+| `0014_retrieval_previews`（用户库已执行） | 3表：固定预览、资料版本范围、证据清单；后台检索、依赖RLS、答案预览外键 |
+| `0015_retrieval_guards`（用户库已执行） | 固定预览/答案清单一致性、来源索引绑定守卫 |
+| `0016_openai_compatible`（用户库已执行） | 聊天及Embedding基础URL/模型配置；变维Embedding身份注册与Worker透传；检索维度约束跟随向量空间；私有空间目录权限 |
 
 `agent_runtime` 仅建立私有 Schema；LangGraph 检查点表由后续选定版本的官方持久化组件建立，未伪造内部表。
 
