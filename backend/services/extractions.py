@@ -10,7 +10,7 @@ from .sources import get_detail, lock_workspace, SourceService
 
 JOB_FIELDS = """j.id,j.document_id,j.document_version_id,j.model_config_id,j.provider,j.model,
   j.status,j.row_version,j.created_at,j.updated_at,j.error_code,j.usage,j.prompt_version,
-  j.schema_version,j.attempts,j.config_version,
+  j.schema_version,j.attempts,j.config_version,j.review_origin,
   (d.current_version_id IS DISTINCT FROM j.document_version_id) AS stale,
   v.title_snapshot AS source_title"""
 JOB_FROM = """ FROM app.extraction_jobs j JOIN app.documents d ON d.id=j.document_id
@@ -38,7 +38,7 @@ class ExtractionService:
             if source["row_version"] != payload.source_row_version:
                 raise ApiError(409, "VERSION_CONFLICT", "原文已修改，请重新加载后确认发送")
             config = c.execute(text("""SELECT * FROM app.model_configs WHERE id=:id AND enabled
-                AND deleted_at IS NULL"""), {"id": payload.model_config_id}).mappings().first()
+                AND deleted_at IS NULL AND purpose='chat'"""), {"id": payload.model_config_id}).mappings().first()
             if not config:
                 raise ApiError(404, "MODEL_NOT_FOUND", "请选择可用的模型配置")
             existing = c.scalar(text("""SELECT id FROM app.extraction_jobs WHERE document_version_id=:version
@@ -82,6 +82,10 @@ class ExtractionService:
     def review(self, token, job_id, payload):
         with self.db.authenticated(token) as (c, who):
             lock_workspace(c, who)
+            # Stop automatic publishing before locking the extraction once a person
+            # saves a review; the model result must never overwrite their draft.
+            c.execute(text("""UPDATE app.image_imports SET status='needs_review'
+              WHERE extraction_job_id=:id AND status='extracting' AND deleted_at IS NULL"""), {"id": job_id})
             job = c.execute(text("SELECT * FROM app.extraction_jobs WHERE id=:id FOR UPDATE"),
                             {"id": job_id}).mappings().first()
             if not job:
@@ -121,6 +125,33 @@ class ExtractionService:
                 reviewed_at=CASE WHEN :status IN ('approved','rejected') THEN now() ELSE reviewed_at END WHERE id=:id"""),
                 {"result": json.dumps(result, ensure_ascii=False), "status": status, "id": job_id})
             return {"status": status}
+
+    def confirm_automatic(self, token, job_id, expected):
+        with self.db.authenticated(token) as (c, who):
+            lock_workspace(c, who)
+            job = c.execute(text("SELECT * FROM app.extraction_jobs WHERE id=:id FOR UPDATE"),
+                            {"id": job_id}).mappings().first()
+            if not job:
+                raise ApiError(404, "EXTRACTION_NOT_FOUND", "整理任务不存在")
+            if job["status"] != "approved":
+                raise ApiError(409, "NOT_PUBLISHED", "只能核对已入库结果")
+            if job["review_origin"] == "manual":
+                return {"status": "approved"}
+            if job["row_version"] != expected:
+                raise ApiError(409, "VERSION_CONFLICT", "任务已变化，请刷新后核对")
+            current = c.scalar(text("SELECT current_version_id FROM app.documents WHERE id=:id"),
+                               {"id": job["document_id"]})
+            if current != job["document_version_id"]:
+                raise ApiError(409, "SOURCE_STALE", "原文已更正，请重新整理新版")
+            c.execute(text("""INSERT INTO app.review_decisions(workspace_id,extraction_job_id,reviewer_id,
+              document_version_id,decision,reason,after_snapshot,expected_row_version)
+              VALUES(:w,:j,:u,:v,'approve','用户核对AI自动整理结果',CAST(:result AS jsonb),:expected)"""),
+              {"w": who["workspace_id"], "j": job_id, "u": who["user_id"], "v": job["document_version_id"],
+               "result": json.dumps(job["approved_result"], ensure_ascii=False), "expected": expected})
+            c.execute(text("UPDATE app.extraction_jobs SET review_origin='manual',reviewed_at=now() WHERE id=:id"),
+                      {"id": job_id})
+            SourceService._bump(c, who)
+            return {"status": "approved"}
 
     def cancel(self, token, job_id, expected):
         with self.db.authenticated(token) as (c, who):

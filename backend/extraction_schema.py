@@ -13,6 +13,8 @@ PROMPT_VERSION = "interview-extraction-v1"
 
 
 class ModelInput(InputModel):
+    purpose: Literal["chat", "vision"] = "chat"
+    json_mode: bool = True
     name: str = Field(min_length=1, max_length=80)
     provider: Literal["openai_compatible", "deepseek"] = "deepseek"
     base_url: BaseURL = "https://api.deepseek.com"
@@ -22,6 +24,8 @@ class ModelInput(InputModel):
 
     @model_validator(mode="after")
     def compatible_provider(self):
+        if self.purpose == "vision" and self.provider != "openai_compatible":
+            raise ValueError("vision requires an OpenAI-compatible multimodal model")
         if self.provider == "deepseek" and (self.base_url != "https://api.deepseek.com"
                                              or self.model != "deepseek-chat"):
             raise ValueError("legacy DeepSeek configuration must use its original endpoint and model")

@@ -37,7 +37,7 @@ class AnswerJobService:
             if not inputs["evidence"]:
                 raise ApiError(422, "NO_EVIDENCE", "没有找到相关证据，不会调用模型")
             config = c.execute(text("""SELECT * FROM app.model_configs
-              WHERE id=:id AND enabled AND deleted_at IS NULL"""), {"id": payload.model_config_id}).mappings().first()
+              WHERE id=:id AND enabled AND deleted_at IS NULL AND purpose='chat'"""), {"id": payload.model_config_id}).mappings().first()
             if not config:
                 raise ApiError(404, "MODEL_NOT_FOUND", "模型配置不可用")
             if fixed and config["row_version"] != payload.model_config_version:

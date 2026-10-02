@@ -3,6 +3,7 @@ import { request } from './liveApi'
 export interface ModelConfig {
   id: string; name: string; provider: string; model: string; base_url: string; key_hint: string
   enabled: boolean; is_default: boolean; row_version: number
+  purpose?: 'chat' | 'vision'; json_mode?: boolean
 }
 export interface EvidenceField { value: string | null; evidence: string }
 export interface ExtractedQuestion {
@@ -19,6 +20,7 @@ export interface Job {
   id: string; document_id: string; source_title: string; document_version_id: string
   status: 'queued' | 'running' | 'awaiting_review' | 'approved' | 'failed' | 'rejected' | 'cancelled' | 'withdrawn'
   row_version: number; stale: boolean; error_code: string | null; created_at: string; model: string
+  review_origin?: 'manual' | 'automatic'
   usage: Record<string, number>; prompt_version: string; attempts: number
 }
 export interface JobDetail extends Job {
@@ -36,7 +38,8 @@ export const jobLabels: Record<Job['status'], string> = {
   withdrawn: '已撤回发布',
 }
 export const extractionApi = {
-  models: () => request<ModelConfig[]>('/model-configs'),
+  models: async () => (await request<ModelConfig[]>('/model-configs')).filter(m => m.purpose !== 'vision'),
+  visionModels: async () => (await request<ModelConfig[]>('/model-configs')).filter(m => m.purpose === 'vision'),
   saveModel: (body: unknown, id?: string) => request<ModelConfig>(
     `/model-configs${id ? '/' + id : ''}`, { method: id ? 'PATCH' : 'POST', body }),
   deleteModel: (model: ModelConfig) => request<void>(`/model-configs/${model.id}?row_version=${model.row_version}`, { method: 'DELETE' }),
@@ -48,6 +51,9 @@ export const extractionApi = {
   review: (id: string, row_version: number, action: 'draft' | 'approve' | 'reject', result: ExtractionResult) =>
     request<{ status: Job['status'] }>(`/extractions/${id}/review`, { method: 'POST', body: { row_version, action, result } }),
   cancel: (job: Job) => request<void>(`/extractions/${job.id}?row_version=${job.row_version}`, { method: 'DELETE' }),
+  confirmAutomatic: (job: Job) => request<{ status: string }>(`/extractions/${job.id}/confirm-automatic`, {
+    method: 'POST', body: { row_version: job.row_version },
+  }),
   withdraw: (job: Job, reason: string) => request<{ status: string }>(`/extractions/${job.id}/withdraw`, {
     method: 'POST', body: { row_version: job.row_version, reason },
   }),

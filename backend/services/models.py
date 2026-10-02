@@ -4,7 +4,7 @@ from ..errors import ApiError
 from ..extraction_schema import ModelInput, ModelUpdate
 from .sources import lock_workspace
 
-PUBLIC_FIELDS = "id,name,provider,model,base_url,key_hint,enabled,is_default,row_version,created_at"
+PUBLIC_FIELDS = "id,name,provider,model,base_url,purpose,json_mode,key_hint,enabled,is_default,row_version,created_at"
 
 
 class ModelService:
@@ -31,13 +31,17 @@ class ModelService:
                     raise ApiError(404, "MODEL_NOT_FOUND", "模型配置不存在")
                 if current["row_version"] != payload.row_version:
                     raise ApiError(409, "VERSION_CONFLICT", "配置已修改，请重新加载")
+                if current["purpose"] != payload.purpose:
+                    raise ApiError(422, "MODEL_PURPOSE_IMMUTABLE", "配置用途不可修改，请新建配置")
             if payload.is_default:
                 c.execute(text("""UPDATE app.model_configs SET is_default=false
-                    WHERE is_default AND (CAST(:id AS uuid) IS NULL OR id<>CAST(:id AS uuid))"""), {"id": str(config_id) if config_id else None})
+                    WHERE is_default AND purpose=:purpose AND (CAST(:id AS uuid) IS NULL OR id<>CAST(:id AS uuid))"""),
+                    {"id": str(config_id) if config_id else None, "purpose": payload.purpose})
             params = {
                 "workspace": who["workspace_id"], "owner": who["user_id"], "name": payload.name,
                 "provider": payload.provider, "model": payload.model, "base_url": payload.base_url,
                 "secret": encrypted,
+                "purpose": payload.purpose, "json_mode": payload.json_mode,
                 "hint": f"••••{secret[-4:]}" if secret else None, "default": payload.is_default,
             }
             if config_id:
@@ -45,13 +49,13 @@ class ModelService:
                 if payload.is_default and not payload.enabled:
                     raise ApiError(422, "INVALID_INPUT", "停用的配置不能设为默认")
                 row = c.execute(text(f"""UPDATE app.model_configs SET name=:name,provider=:provider,
-                    model=:model,base_url=:base_url,
+                    model=:model,base_url=:base_url,json_mode=:json_mode,
                     key_ciphertext=COALESCE(:secret,key_ciphertext),key_hint=COALESCE(:hint,key_hint),
                     enabled=:enabled,is_default=:default WHERE id=:id RETURNING {PUBLIC_FIELDS}"""), params)
             else:
                 row = c.execute(text(f"""INSERT INTO app.model_configs
-                    (workspace_id,owner_user_id,name,provider,model,base_url,key_ciphertext,key_hint,is_default)
-                    VALUES (:workspace,:owner,:name,:provider,:model,:base_url,:secret,:hint,:default)
+                    (workspace_id,owner_user_id,name,provider,model,base_url,purpose,json_mode,key_ciphertext,key_hint,is_default)
+                    VALUES (:workspace,:owner,:name,:provider,:model,:base_url,:purpose,:json_mode,:secret,:hint,:default)
                     RETURNING {PUBLIC_FIELDS}"""), params)
             return dict(row.mappings().one())
 
@@ -71,7 +75,7 @@ class ModelService:
 
     def probe(self, token, config_id):
         with self.db.authenticated(token) as (c, _):
-            row = c.execute(text("""SELECT provider,model,base_url,key_ciphertext FROM app.model_configs
+            row = c.execute(text("""SELECT provider,model,base_url,purpose,json_mode,key_ciphertext FROM app.model_configs
                 WHERE id=:id AND enabled AND deleted_at IS NULL"""), {"id": config_id}).mappings().first()
             if not row:
                 raise ApiError(404, "MODEL_NOT_FOUND", "模型配置不存在或已停用")

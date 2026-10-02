@@ -1,13 +1,13 @@
 # InterviewFlow 数据库运行说明
 
-> 2026-09-29 状态更新：当前API/Worker要求 `0016_openai_compatible`，仍为55张app表。0016增加自定义公网HTTPS模型地址、动态Embedding维度和空间隔离；用户5432库已备份并从0015升级到0016，行数、内容摘要、RLS及约束核查通过。运行状态见 [本机运行配置](../docs/local-runtime-setup.md)，模型/Worker配置见README第8节。
+> 2026-10-02 状态更新：当前API/Worker要求 `0018_interview_agent`，82张app表。0018新增文字面试、评价/报告、租约调用尝试和受限LangGraph检查点。用户库执行状态见 [本机运行配置](../docs/local-runtime-setup.md)；面试说明见README第14节。
 
 ## 当前落地范围
 
 本机数据库：`localhost:5432`，数据库名严格保留大小写 `InterviewFlow`，UTF-8。
 历史验证环境：PostgreSQL 18.3、pgvector 0.8.5、Python 3.13.5。当前已实现 Redis 限流/健康检查代码；本轮未做真实 Redis 联调。
 
-按照根目录 `SQL_Desgin.md` 第21节分阶段实施，迁移到0016后共 **55张app业务表**，另有 `public.alembic_version`：
+按照根目录 `SQL_Desgin.md` 第21节分阶段实施，迁移到0018后共 **82张app业务表**，另有 `public.alembic_version`：
 
 | 迁移 | 范围 |
 | --- | --- |
@@ -27,10 +27,12 @@
 | `0014_retrieval_previews`（用户库已执行） | 3表：固定预览、资料版本范围、证据清单；后台检索、依赖RLS、答案预览外键 |
 | `0015_retrieval_guards`（用户库已执行） | 固定预览/答案清单一致性、来源索引绑定守卫 |
 | `0016_openai_compatible`（用户库已执行） | 聊天及Embedding基础URL/模型配置；变维Embedding身份注册与Worker透传；检索维度约束跟随向量空间；私有空间目录权限 |
+| `0017_image_imports`（用户库已执行） | 3张图片导入/有序任务/不可变识别批次表，vision配置用途与默认、受控图片/转录段、自动发布来源标记、Worker领取/完成/发布/清理窄函数 |
+| `0018_interview_agent`（用户库已执行） | 24张面试会话/候选/来源/计划/问答/草稿/命令/run/invocation/证据/评价/报告/事件/工具/检查点与pending writes表，ENABLE/FORCE RLS，API模式授权，窄Worker执行与租约恢复 |
 
-`agent_runtime` 仅建立私有 Schema；LangGraph 检查点表由后续选定版本的官方持久化组件建立，未伪造内部表。
+`agent_runtime` 仍为空私有Schema。LangGraph 1.2.12采用官方BaseCheckpointSaver契约的受限适配，业务表为app.interview_checkpoints与interview_checkpoint_writes，保存typed全snapshot和pending writes；没有伪造官方PostgresSaver内部表，也不向Worker授予Schema建表权。
 
-**这不是设计稿全部未来模块的一次性落地。** 模拟面试、评分、画像、聊天、通用任务/outbox、检索日志、完整删除治理与公开发布模块尚未建表。0007模型配置和抽取任务为本切片专用表，不能当作通用工作流/计费平台。数据库测试通过不代表用户实机与远端模型已经验收。
+**这不是设计稿全部未来模块的一次性落地。** 面试和单次复盘已建表；长期画像、聊天、通用任务/outbox、完整删除治理与公开发布尚未落地。各模块专用任务不能当作通用工作流/计费平台。数据库测试通过不代表用户实机与远端模型已经验收。0018字段、关联和保留规则见SQL_Desgin.md第24.14节。
 
 ## 创建与迁移
 

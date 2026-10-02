@@ -43,7 +43,7 @@ onBeforeUnmount(() => { active = false; controller?.abort() })
 </script>
 <template>
   <div class="page">
-    <div class="page-title"><div><div class="eyebrow">YOUR TARGETED QUESTION LIBRARY</div><h1>目标化题库</h1><p>按求职目标筛选，保留每一条真实来源。</p></div><RouterLink to="/extractions" class="button primary">整理面经</RouterLink></div>
+    <div class="page-title"><div><div class="eyebrow">YOUR TARGETED QUESTION LIBRARY</div><h1>目标化题库</h1><p>按求职目标筛选，保留每一条真实来源。</p></div><div class="form-actions"><RouterLink :to="{ path: '/interviews/new', query: route.query }" class="button secondary">按当前范围练习</RouterLink><RouterLink to="/extractions" class="button primary">整理面经</RouterLink></div></div>
     <form class="filter-panel" @submit.prevent="navigate()">
       <label class="field"><span>问题关键词</span><input v-model="filters.search" maxlength="120" placeholder="例如：事务隔离" /></label>
       <label class="field"><span>公司</span><select v-model="filters.company_id"><option value="">全部公司</option><option v-for="t in terms.filter(t => t.kind === 'company')" :key="t.id" :value="t.id">{{ t.name }}</option></select></label>
@@ -56,7 +56,7 @@ onBeforeUnmount(() => { active = false; controller?.abort() })
       <label class="field"><span>样本类型</span><select v-model="filters.demo"><option value="">全部</option><option value="false">非演示材料</option><option value="true">演示材料</option></select></label>
       <div class="filter-actions"><button type="button" class="button secondary" @click="reset">重置</button><button class="button primary" :disabled="busy">应用筛选</button></div>
     </form>
-    <p class="muted text-small">筛选条件须由同一条来源满足。来源记录数不是独立面试次数；非演示标记也不代表真实性认证。当前尚未接入参考答案。</p>
+    <p class="muted text-small">筛选条件须由同一条来源满足。来源记录数不是独立面试次数；非演示标记也不代表真实性认证。详情中可查看参考答案并开始单题练习。</p>
     <p v-if="error" role="alert" class="error-text">{{ error }} <button class="button secondary" @click="load">重试</button></p>
     <p v-if="busy" role="status">正在查询…</p>
     <template v-else-if="!error">

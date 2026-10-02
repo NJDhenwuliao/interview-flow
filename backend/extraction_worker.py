@@ -45,6 +45,7 @@ def process_one(engine, gateway):
         result = extracted.model_dump(mode="json")
     except ApiError as exc:
         error = exc.code
+        usage = getattr(exc, "usage", {})
     except Exception:
         # Do not log exception text, requests, credentials or source content.
         error = "EXTRACTION_INTERNAL_ERROR"
@@ -57,6 +58,47 @@ def process_one(engine, gateway):
             "usage": json.dumps(usage), "error": error})
     logger.info("extraction_finished job=%s outcome=%s", job["id"], error or "review")
     return True
+
+
+def process_image(engine, gateway, storage):
+    with engine.begin() as c:
+        c.execute(text("SET LOCAL statement_timeout='10s'"))
+        job = c.scalar(text("SELECT app.claim_image_recognition()"))
+    if not job:
+        return False
+    if job.get("skipped"):
+        return True
+    result, usage, error = None, {}, None
+    try:
+        recognized, usage = gateway.transcribe(job, storage.tiles(job["display_key"]))
+        result = recognized.model_dump(mode="json")
+    except ApiError as exc:
+        error, usage = exc.code, getattr(exc, "usage", {})
+    except Exception:
+        error = "RECOGNITION_INTERNAL_ERROR"
+    with engine.begin() as c:
+        c.execute(text("SET LOCAL statement_timeout='10s'"))
+        c.scalar(text("""SELECT app.finish_image_recognition(:id,:lease,CAST(:result AS jsonb),
+          CAST(:usage AS jsonb),:error)"""), {
+            "id": job["id"], "lease": job["lease_token"],
+            "result": json.dumps(result, ensure_ascii=False) if result is not None else None,
+            "usage": json.dumps(usage), "error": error})
+    logger.info("image_recognition_finished item=%s outcome=%s", job["id"], error or "success")
+    return True
+
+
+def clean_images(engine, storage):
+    with engine.begin() as c:
+        c.execute(text("SET LOCAL statement_timeout='10s'"))
+        assets = c.scalar(text("SELECT app.image_cleanup_batch()"))
+    for asset in assets:
+        try:
+            storage.remove(asset["object_key"])
+            storage.remove(asset["display_key"])
+            with engine.begin() as c:
+                c.execute(text("SELECT app.finish_image_cleanup(:id)"), {"id": asset["id"]})
+        except Exception:
+            logger.error("image_cleanup_pending asset=%s", asset["id"])
 
 
 def main():
@@ -72,13 +114,23 @@ def main():
     engine = create_engine(config.database_url.set(username="interviewflow_worker", password=password),
                            pool_pre_ping=True, hide_parameters=True)
     signal = TaskSignal(config)
+    from .image_storage import LocalImageStorage
+    storage = LocalImageStorage(config.upload_root)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     try:
         verify_worker(engine)
         logger.info("worker_ready")
+        last_cleanup = 0.0
         while True:
             try:
-                worked = process_one(engine, ModelGateway(vault))
+                if time.monotonic() - last_cleanup > 60:
+                    clean_images(engine, storage)
+                    last_cleanup = time.monotonic()
+                gateway = ModelGateway(vault)
+                with engine.begin() as c:
+                    c.execute(text("SET LOCAL statement_timeout='10s'"))
+                    worked = c.scalar(text("SELECT app.publish_next_image_extraction()"))
+                worked = worked or process_one(engine, gateway) or process_image(engine, gateway, storage)
             except Exception:
                 logger.error("worker_database_unavailable; running leases will expire without automatic model retry")
                 if args.once:

@@ -27,14 +27,17 @@ function close() {
   if (canClose()) settings.hide()
 }
 // Route changes also protect drafts; session expiry must always clear private forms.
+let openedBeforeNavigation = false
 const removeGuard = router.beforeEach(to => {
+  openedBeforeNavigation = settings.visible
   if (to.path === '/login') { settings.hide(); return true }
   if (!canClose()) return false
   // Wait until navigation succeeds before discarding the form: another page may veto it.
   return true
 })
 const removeAfter = router.afterEach((_to, _from, failure) => {
-  if (!failure) settings.hide()
+  if (!failure && openedBeforeNavigation) settings.hide()
+  openedBeforeNavigation = false
 })
 function beforeUnload(event: BeforeUnloadEvent) {
   if (busy.value || dirty.value) { event.preventDefault(); event.returnValue = '' }

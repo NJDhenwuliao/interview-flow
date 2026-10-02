@@ -5,7 +5,7 @@ import redis
 
 class TaskSignal:
     def __init__(self, settings, purpose="extraction"):
-        if purpose not in ("extraction", "answer", "retrieval"):
+        if purpose not in ("extraction", "answer", "retrieval", "interview"):
             raise ValueError("Unknown task purpose")
         self.key = f"interviewflow:{settings.environment}:v1:{purpose}:wake"
         self.client = redis.Redis(

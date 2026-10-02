@@ -53,7 +53,7 @@ test('desktop and mobile modal layouts fit the viewport and keep the close butto
     await page.getByRole('menuitem', { name: /模型设置/ }).click()
     const dialog = page.getByRole('dialog', { name: '模型设置', exact: true })
     await expect(dialog).toBeVisible()
-    for (const tab of ['聊天模型', 'Embedding · 语义检索']) {
+    for (const tab of ['聊天模型', 'Embedding · 语义检索', '图片识别']) {
       await dialog.getByRole('tab', { name: tab, exact: true }).click()
       expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1), `${tab} at ${width}`).toBe(true)
       const box = await dialog.boundingBox()

@@ -8,7 +8,7 @@ from ..app_db import Database
 from ..errors import ApiError
 from ..schemas import SourceCreate, SourceUpdate
 
-SUMMARY = """SELECT d.id,d.title,d.created_at,d.updated_at,d.row_version,d.is_demo,
+SUMMARY = """SELECT d.id,d.title,d.created_at,d.updated_at,d.row_version,d.is_demo,d.source_type,
     v.version_no FROM app.documents d JOIN app.document_versions v
     ON v.workspace_id=d.workspace_id AND v.id=d.current_version_id
     WHERE d.deleted_at IS NULL AND d.document_kind='interview_experience'"""
@@ -80,8 +80,9 @@ def add_version(c, identity, document_id, version_no, payload):
 
 
 class SourceService:
-    def __init__(self, db: Database):
+    def __init__(self, db: Database, storage=None):
         self.db = db
+        self.storage = storage
 
     def list(self, token: str | None, page: int, page_size: int, search: str) -> dict:
         # Escape wildcard characters: this is literal title search, not SQL input.
@@ -169,6 +170,9 @@ class SourceService:
                 number = c.scalar(text("SELECT COALESCE(max(version_no),0)+1 FROM app.document_versions WHERE document_id=:id"),
                                   {"id": document_id})
                 version_id = add_version(c, identity, document_id, number, payload)
+                c.execute(text("""INSERT INTO app.document_asset_links(workspace_id,document_version_id,asset_id,ordinal,role)
+                  SELECT workspace_id,:new,asset_id,ordinal,role FROM app.document_asset_links WHERE document_version_id=:old"""),
+                  {"new": version_id, "old": c.scalar(text("SELECT current_version_id FROM app.documents WHERE id=:id"), {"id": document_id})})
                 updated = c.execute(text("""UPDATE app.documents SET title=:title,current_version_id=:version
                   WHERE id=:id AND row_version=:expected"""), {
                     "title": payload.title, "version": version_id, "id": document_id,
@@ -181,6 +185,7 @@ class SourceService:
             return get_detail(c, document_id)
 
     def remove(self, token: str | None, document_id: UUID, expected: int) -> None:
+        paths = []
         with self.db.authenticated(token) as (c, identity):
             lock_workspace(c, identity)
             current = c.execute(text("""SELECT row_version,deleted_at FROM app.documents
@@ -191,10 +196,18 @@ class SourceService:
                 return  # Repeated deletes are harmless.
             if current["row_version"] != expected:
                 raise ApiError(409, "VERSION_CONFLICT", "资料已被修改，请重新加载后确认移除")
+            paths = list(c.execute(text("""UPDATE app.assets SET deleted_at=now() WHERE id IN
+              (SELECT l.asset_id FROM app.document_asset_links l JOIN app.document_versions v ON v.id=l.document_version_id
+               WHERE v.document_id=:id) RETURNING object_key,display_key"""), {"id": document_id}).mappings())
+            c.execute(text("""UPDATE app.image_imports SET status='cancelled',deleted_at=now()
+              WHERE document_id=:id"""), {"id": document_id})
             c.execute(text("UPDATE app.documents SET deleted_at=now() WHERE id=:id"), {"id": document_id})
             self._bump(c, identity, access=True)
             # Version RLS immediately denies content reads, including old versions.
-            # No RAG/asset API is granted to this runtime role in this iteration.
+        if self.storage:
+            for row in paths:
+                self.storage.remove(row["object_key"])
+                self.storage.remove(row["display_key"])
 
     @staticmethod
     def _bump(c, identity, access=False):

@@ -37,6 +37,11 @@ from .services.embedding_configs import EmbeddingConfigService
 from .services.embedding_jobs import EmbeddingJobService
 from .services.retrieval_previews import RetrievalPreviewService
 from .retrieval_routes import retrieval_router
+from .image_routes import image_router
+from .image_storage import LocalImageStorage
+from .services.image_imports import ImageImportService
+from .interview_routes import interview_router
+from .services.interviews import InterviewService
 
 logger = logging.getLogger("interviewflow")
 
@@ -52,6 +57,7 @@ def create_app(settings: Settings | None = None, *, database=None, limiter=None)
         signal = TaskSignal(config)
         answer_signal = TaskSignal(config, purpose="answer")
         retrieval_signal = TaskSignal(config, purpose="retrieval")
+        interview_signal = TaskSignal(config, purpose="interview")
         try:
             try:
                 await to_thread.run_sync(db.verify_runtime)
@@ -62,7 +68,9 @@ def create_app(settings: Settings | None = None, *, database=None, limiter=None)
             application.state.db = db
             application.state.rates = rates
             application.state.auth = AuthService(db, config)
-            application.state.sources = SourceService(db)
+            storage = LocalImageStorage(config.upload_root)
+            application.state.sources = SourceService(db, storage)
+            application.state.image_imports = ImageImportService(db, storage, signal)
             application.state.gateway = ModelGateway(KeyVault(config.model_encryption_key))
             application.state.models = ModelService(db, application.state.gateway)
             application.state.extractions = ExtractionService(db, signal)
@@ -75,6 +83,7 @@ def create_app(settings: Settings | None = None, *, database=None, limiter=None)
             application.state.embedding_configs = EmbeddingConfigService(db, application.state.embedding_gateway)
             application.state.embedding_jobs = EmbeddingJobService(db, retrieval_signal)
             application.state.retrieval_previews = RetrievalPreviewService(db, retrieval_signal)
+            application.state.interviews = InterviewService(db, interview_signal)
             yield
         finally:
             await to_thread.run_sync(db.close)
@@ -82,11 +91,14 @@ def create_app(settings: Settings | None = None, *, database=None, limiter=None)
             await to_thread.run_sync(signal.close)
             await to_thread.run_sync(answer_signal.close)
             await to_thread.run_sync(retrieval_signal.close)
+            await to_thread.run_sync(interview_signal.close)
 
     application = FastAPI(title="InterviewFlow API", version="0.3.0", lifespan=lifespan)
     application.include_router(extraction_router(config))
     application.include_router(answer_router(config))
     application.include_router(retrieval_router(config))
+    application.include_router(image_router(config))
+    application.include_router(interview_router(config))
     application.add_middleware(RequestGuard, settings=config)
     application.add_middleware(TrustedHostMiddleware, allowed_hosts=list(config.allowed_hosts))
 

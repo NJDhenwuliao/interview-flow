@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, RouterLink, useRoute } from 'vue-router'
 import { ApiError } from '@/services/liveApi'
 import LiveAnswerPanel from '@/components/LiveAnswerPanel.vue'
+import { imageUrl } from '@/services/imageApi'
 import { employments, kinds, libraryApi, origins, recruitments, type Change, type LibraryQuestion, type QuestionDetail, type QuestionSource, type Term } from '@/services/libraryApi'
 const route = useRoute()
 const qid = String(route.params.id)
@@ -138,7 +139,7 @@ onBeforeUnmount(() => { active = false; window.removeEventListener('beforeunload
     <p v-if="error" role="alert" class="error-text">{{ error }}</p><p v-if="notice" role="status" class="notice">{{ notice }}</p>
     <button v-if="!detail" class="button secondary" :disabled="busy" @click="run(load)">{{ busy ? '读取中…' : '重新加载' }}</button>
     <template v-if="detail">
-      <div class="page-title"><div><div class="eyebrow">CANONICAL QUESTION · v{{ detail.version_no }}</div><h1>{{ detail.title }}</h1><div class="tag-row"><span class="tag green">{{ kinds[detail.question_kind] }}</span><span v-for="topic in detail.topic_labels" :key="topic" class="tag">{{ topic }}</span></div></div><button class="button secondary" :disabled="busy || dirty" @click="startEdit">修正标准题</button></div>
+      <div class="page-title"><div><div class="eyebrow">CANONICAL QUESTION · v{{ detail.version_no }}</div><h1>{{ detail.title }}</h1><div class="tag-row"><span class="tag green">{{ kinds[detail.question_kind] }}</span><span v-for="topic in detail.topic_labels" :key="topic" class="tag">{{ topic }}</span></div></div><div class="form-actions"><RouterLink :to="{ path: '/interviews/new', query: { question_id: qid } }" class="button primary">单题练习</RouterLink><button class="button secondary" :disabled="busy || dirty" @click="startEdit">修正标准题</button></div></div>
       <p class="muted">这是用于学习的标准题。下面保留原始措辞与证据；技术参考答案在下方独立展示。</p>
       <button v-if="conflict" class="button secondary" :disabled="busy" @click="reloadPreserving">保留草稿并读取最新状态</button>
       <form v-if="editing" class="detail-panel" @submit.prevent="saveEdit">
@@ -154,7 +155,8 @@ onBeforeUnmount(() => { active = false; window.removeEventListener('beforeunload
       <section><h2>有效来源与分类</h2><p class="muted text-small">公司、岗位初始来自审核标签；统一别名需人工选择同一分类。未知不等于正式或社招。</p>
         <article v-for="source in detail.sources" :key="source.occurrence_id" class="detail-panel">
           <div class="tag-row"><span class="tag">{{ origins[source.question_origin] }}</span><span class="tag">{{ source.is_demo ? '演示材料' : '非演示材料' }}</span></div>
-          <h3>{{ source.source_title }}</h3><p>原始提问：{{ source.raw_question }}</p><blockquote>{{ source.evidence }}</blockquote>
+          <h3>{{ source.source_title }}</h3><span class="tag" :class="{ orange: source.review_origin === 'automatic' }">{{ source.review_origin === 'automatic' ? 'AI 自动整理 · 未经人工核对' : '已人工核对' }}</span><p>原始提问：{{ source.raw_question }}</p><blockquote>{{ source.evidence }}</blockquote>
+          <a v-if="source.asset_id" :href="imageUrl(source.asset_id)" target="_blank" rel="noopener">查看证据原图{{ source.page_no ? ` · 第${source.page_no}张` : '' }}</a>
           <p class="muted">原始公司：{{ source.company_raw || '未知' }} · 原始岗位：{{ source.role_raw || '未知' }}</p>
           <div class="tag-row"><span class="tag">{{ source.company || '公司未分类' }}</span><span class="tag">{{ source.role || '岗位未分类' }}</span><span class="tag">{{ employments[source.employment] }}</span><span class="tag">{{ recruitments[source.recruitment] }}</span></div>
           <details><summary>核对原文分类与证据</summary><pre>{{ JSON.stringify(source.raw_fields, null, 2) }}</pre></details>

@@ -5,11 +5,13 @@ export const useModelSettingsStore = defineStore('model-settings', () => {
   const visible = ref(false)
   const chatRevision = ref(0)
   const embeddingRevision = ref(0)
+  const visionRevision = ref(0)
   function show() { visible.value = true }
   function hide() { visible.value = false }
-  function changed(kind: 'chat' | 'embedding') {
+  function changed(kind: 'chat' | 'embedding' | 'vision') {
     if (kind === 'chat') chatRevision.value++
-    else embeddingRevision.value++
+    else if (kind === 'embedding') embeddingRevision.value++
+    else visionRevision.value++
   }
-  return { visible, chatRevision, embeddingRevision, show, hide, changed }
+  return { visible, chatRevision, embeddingRevision, visionRevision, show, hide, changed }
 })

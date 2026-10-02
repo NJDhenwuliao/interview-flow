@@ -28,7 +28,7 @@ const items = [
   { path: '/extractions', title: '整理与审核', icon: 'FileText' },
   { path: '/explore', title: '个人题库', icon: 'BookOpen' },
   { path: '/references', title: '参考资料', icon: 'FileText' },
-  { path: '/interviews', title: '模拟面试', icon: 'UsersRound', planned: true },
+  { path: '/interviews', title: '模拟面试', icon: 'UsersRound' },
   { path: '/learning', title: '学习复盘', icon: 'ChartNoAxesCombined', planned: true },
 ]
 let channel: BroadcastChannel | null = null

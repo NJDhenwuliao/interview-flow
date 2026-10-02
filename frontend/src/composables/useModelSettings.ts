@@ -17,9 +17,9 @@ export function useModelSettings() {
 }
 
 // Updating only the configuration list preserves the business page's unsaved work.
-export function useModelConfigUpdates(kind: 'chat' | 'embedding', refresh: () => void) {
+export function useModelConfigUpdates(kind: 'chat' | 'embedding' | 'vision', refresh: () => void) {
   const settings = inject(settingsKey, null)
   if (!settings) return
-  const { chatRevision, embeddingRevision } = storeToRefs(settings)
-  watch(kind === 'chat' ? chatRevision : embeddingRevision, refresh)
+  const { chatRevision, embeddingRevision, visionRevision } = storeToRefs(settings)
+  watch(kind === 'chat' ? chatRevision : kind === 'vision' ? visionRevision : embeddingRevision, refresh)
 }
