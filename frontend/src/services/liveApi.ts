@@ -14,6 +14,7 @@ export interface SourceSummary {
   row_version: number
   version_no: number
   is_demo: boolean
+  source_type?: 'manual' | 'upload' | 'authorized_api' | 'permitted_web'
 }
 export interface SourceDetail extends SourceSummary { raw_text: string }
 export interface SourcePage {
@@ -50,12 +51,13 @@ export async function request<T>(
   const method = options.method || 'GET'
   const headers: Record<string, string> = {}
   if (method !== 'GET') headers['X-InterviewFlow-Request'] = '1'
-  if (options.body !== undefined) headers['Content-Type'] = 'application/json'
+  const multipart = options.body instanceof FormData
+  if (options.body !== undefined && !multipart) headers['Content-Type'] = 'application/json'
   if (options.key) headers['Idempotency-Key'] = options.key
   const timeout = AbortSignal.timeout(options.timeoutMs ?? 20000)
   const response = await fetch(`/api/v1${path}`, {
     method, headers, credentials: 'same-origin', cache: 'no-store',
-    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    body: options.body === undefined ? undefined : multipart ? options.body as FormData : JSON.stringify(options.body),
     signal: options.signal ? AbortSignal.any([timeout, options.signal]) : timeout,
   })
   if (!response.ok) {

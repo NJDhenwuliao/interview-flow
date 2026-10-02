@@ -3,6 +3,8 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import AppDialog from '@/components/AppDialog.vue'
 import AppIcon from '@/components/AppIcon.vue'
+import ImageImportPanel from '@/components/ImageImportPanel.vue'
+import { imageApi, imageUrl } from '@/services/imageApi'
 import { ApiError, liveApi, type SourceDetail, type SourcePage, type SourceSummary, type VersionSummary } from '@/services/liveApi'
 
 const route = useRoute()
@@ -28,6 +30,10 @@ const historyPage = ref(1)
 const moreHistory = ref(false)
 const oldVersion = ref<(VersionSummary & { raw_text: string }) | null>(null)
 const form = reactive({ title: '', raw_text: '', is_demo: false, authorization_ack: false })
+const inputMode = ref<'text' | 'image'>('text')
+const imageActivated = ref(false)
+const imagePanel = ref<InstanceType<typeof ImageImportPanel>>()
+const sourceImages = ref<{ asset_id: string; ordinal: number }[]>([])
 const creating = computed(() => route.query.import === '1')
 const selectedId = computed(() => typeof route.query.source === 'string' ? route.query.source : '')
 const dialogOpen = computed(() => creating.value || !!selectedId.value)
@@ -76,6 +82,7 @@ async function readSelection() {
   detailController?.abort()
   detailController = new AbortController()
   detail.value = null; editing.value = false; deleting.value = false
+  sourceImages.value = []
   oldVersion.value = null; versions.value = []; historyPage.value = 1
   error.value = ''; conflict.value = false; attempt = null
   duplicates.value = []; allowDuplicate.value = false
@@ -87,6 +94,9 @@ async function readSelection() {
     const current = await liveApi.source(id, detailController.signal)
     if (!active || generation !== detailGeneration) return
     detail.value = current
+    const images = await imageApi.sourceImages(id)
+    if (!active || generation !== detailGeneration) return
+    sourceImages.value = images
     const history = await liveApi.versions(id, 1)
     if (!active || generation !== detailGeneration) return
     versions.value = history.items; moreHistory.value = history.has_more
@@ -99,7 +109,7 @@ function edit() {
   form.title = detail.value.title; form.raw_text = detail.value.raw_text
   editing.value = true; error.value = ''; conflict.value = false; oldVersion.value = null
 }
-function canLeave() { return !busy.value && (!dirty.value || window.confirm('有尚未保存的内容，确定离开吗？')) }
+function canLeave() { return !busy.value && !imagePanel.value?.busy && (!(dirty.value || imagePanel.value?.dirty) || window.confirm('有尚未保存的内容，确定离开吗？')) }
 async function close() { await router.replace({ query: {} }) }
 onBeforeRouteLeave(canLeave)
 onBeforeRouteUpdate((to, from) => {
@@ -203,7 +213,8 @@ onBeforeUnmount(() => { active = false; detailGeneration++; listController?.abor
 
 <template>
   <div class="page">
-    <div class="page-title"><div><div class="eyebrow">PRIVATE SOURCE LIBRARY</div><h1>我的面经资料</h1><p>先保留真实原文，让每次修改都有迹可循。</p></div><button class="button primary" @click="router.replace({ query: { import: '1' } })"><AppIcon name="Plus" />录入文本面经</button></div>
+    <div class="page-title"><div><div class="eyebrow">PRIVATE SOURCE LIBRARY</div><h1>我的面经资料</h1><p>先保留真实原文，让每次修改都有迹可循。</p></div><div class="form-actions"><button class="button secondary" @click="imageActivated = true; inputMode = 'image'">图片录入</button><button class="button primary" @click="router.replace({ query: { import: '1' } })"><AppIcon name="Plus" />录入文本面经</button></div></div>
+    <ImageImportPanel v-if="imageActivated" v-show="inputMode === 'image'" ref="imagePanel" @saved="() => { if (!loading) void loadList() }" />
     <div class="live-notice"><AppIcon name="ShieldCheck" :size="17" /><span>仅自己可见 · 保存原文不会调用模型。详情中的“AI 整理”需要单独确认；修改原文会使旧版抽取及派生题目失效。</span></div>
     <p v-if="notice" class="success-text" role="status">{{ notice }}</p>
     <form class="material-tools" @submit.prevent="runSearch"><label class="search-input"><AppIcon name="Search" :size="16" /><input v-model="searchInput" maxlength="120" aria-label="搜索标题" placeholder="搜索面经标题…" /></label><button class="button secondary" type="submit">搜索</button><span class="muted text-small">{{ result.total }} 份资料</span></form>
@@ -212,7 +223,7 @@ onBeforeUnmount(() => { active = false; detailGeneration++; listController?.abor
       <p v-if="loading" class="live-loading" role="status">正在读取资料…</p>
       <table v-else class="data-table"><thead><tr><th>标题 / 来源</th><th>保存时间</th><th>版本</th><th>状态</th><th>可见范围</th><th></th></tr></thead><tbody>
         <tr v-for="source in result.items" :key="source.id">
-          <td><button class="document-title" @click="router.replace({ query: { source: source.id } })"><AppIcon name="FileText" :size="18" /><span>{{ source.title }}<small>{{ source.is_demo ? '演示材料' : '手工录入' }}</small></span></button></td>
+          <td><button class="document-title" @click="router.replace({ query: { source: source.id } })"><AppIcon name="FileText" :size="18" /><span>{{ source.title }}<small>{{ source.is_demo ? '演示材料' : source.source_type === 'upload' ? '图片转录' : '手工录入' }}</small></span></button></td>
           <td>{{ date(source.created_at) }}</td><td>v{{ source.version_no }}</td><td><span class="tag green">已保存 · 待整理</span></td><td><span class="muted text-small">仅自己</span></td><td><button class="icon-button" :aria-label="`查看 ${source.title}`" @click="router.replace({ query: { source: source.id } })"><AppIcon name="ChevronRight" /></button></td>
         </tr>
       </tbody></table>
@@ -239,6 +250,7 @@ onBeforeUnmount(() => { active = false; detailGeneration++; listController?.abor
           <div class="tag-row"><span class="tag green">已保存 · 待整理</span><span class="tag">仅自己</span><span v-if="detail.is_demo" class="tag orange">演示材料</span></div>
           <h2>{{ detail.title }}</h2><p class="muted text-small">录入于 {{ date(detail.created_at) }} · 当前版本 v{{ detail.version_no }}</p>
           <p class="source-original">{{ detail.raw_text }}</p>
+          <div v-if="sourceImages.length" class="source-images"><h3>来源图片</h3><a v-for="image in sourceImages" :key="image.asset_id" :href="imageUrl(image.asset_id)" target="_blank" rel="noopener"><img :src="imageUrl(image.asset_id)" :alt="`面经原图${image.ordinal + 1}`" /></a></div>
           <div class="form-actions"><button class="button danger" :disabled="busy" @click="deleting = true">移除资料</button><button class="button secondary" :disabled="busy" @click="edit">编辑原文</button><button class="button primary" :disabled="busy" @click="router.push({ path: '/extractions', query: { source: detail.id } })">AI 整理</button></div>
           <section class="version-history"><h3>历史版本</h3><p class="muted text-small">正文修改产生新版本；旧版本只读，不自动覆盖当前内容。</p><button v-for="version in versions" :key="version.id" class="version-row" :disabled="busy" @click="showVersion(version.version_no)"><strong>v{{ version.version_no }}</strong><span>{{ version.title_snapshot }}</span><small>{{ date(version.created_at) }}</small></button>
             <div class="form-actions"><button class="button secondary" :disabled="busy || historyPage <= 1" @click="historyPageTo(historyPage - 1)">上一页版本</button><button class="button secondary" :disabled="busy || !moreHistory" @click="historyPageTo(historyPage + 1)">下一页版本</button></div>
@@ -268,5 +280,6 @@ onBeforeUnmount(() => { active = false; detailGeneration++; listController?.abor
 .current-original summary { cursor: pointer; color: var(--primary); }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; line-height: 1.9; }
 .source-original { overflow-wrap: anywhere; }
-@media(max-width:640px) { .version-row { flex-wrap: wrap; } .version-row small { width: 100%; } }
+.source-images img { width:140px; height:180px; object-fit:contain; border:1px solid var(--line); margin:8px; border-radius:8px; }
+@media(max-width:640px) { .page-title { flex-direction:column; gap:14px; }.page-title .form-actions { margin:0; }.version-row { flex-wrap: wrap; } .version-row small { width: 100%; } }
 </style>

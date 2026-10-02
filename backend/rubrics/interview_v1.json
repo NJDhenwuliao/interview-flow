@@ -1,0 +1,13 @@
+{
+  "version": "interview_rubric_v1",
+  "calibrated": false,
+  "dimensions": ["correctness", "coverage", "understanding", "tradeoffs", "expression"],
+  "anchors": {
+    "0": "存在有参考依据的核心错误，或完全没有回答要求的内容",
+    "1": "少量相关内容，但核心要点或解释有明显不足",
+    "2": "基本要点可用，仍有有依据的缺漏或解释不足",
+    "3": "核心要点清楚且得到参考支持，解释与适用条件较完整",
+    "4": "在本题证据范围内准确完整，能清楚解释边界或工程取舍"
+  },
+  "policy": "无证据不评分；概念题工程取舍可不适用；未评分不是0分；不汇总为100分"
+}

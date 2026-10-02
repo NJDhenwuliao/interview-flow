@@ -14,6 +14,8 @@ from .errors import ApiError
 from .extraction_worker import verify_worker
 from .model_gateway import KeyVault, ModelGateway
 from .task_signal import TaskSignal
+from .embedding_gateway import EmbeddingGateway
+from .interview_runtime import process_one as process_interview
 
 logger = logging.getLogger("interviewflow.answers")
 
@@ -68,13 +70,22 @@ def main():
     engine = create_engine(config.database_url.set(username="interviewflow_worker", password=password),
                            pool_pre_ping=True, hide_parameters=True)
     signal = TaskSignal(config, purpose="answer")
+    interview_signal = TaskSignal(config, purpose="interview")
+    gateway, embedding_gateway = ModelGateway(vault), EmbeddingGateway(vault)
+    interview_first = False
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     try:
         verify_worker(engine)
         logger.info("answer_worker_ready")
         while True:
             try:
-                worked = process_one(engine, ModelGateway(vault))
+                # Alternate priorities. One interview activation has at most one
+                # chat call, so a long session cannot monopolize answer generation.
+                if interview_first:
+                    worked = process_interview(engine, gateway, embedding_gateway) or process_one(engine, gateway)
+                else:
+                    worked = process_one(engine, gateway) or process_interview(engine, gateway, embedding_gateway)
+                interview_first = not interview_first
             except Exception:
                 logger.error("answer_database_unavailable; no automatic model retry")
                 if args.once:
@@ -84,13 +95,14 @@ def main():
                 break
             if not worked:
                 for _ in range(5):
-                    if signal.pending():
+                    if signal.pending() or interview_signal.pending():
                         break
                     time.sleep(1)
     except KeyboardInterrupt:
         logger.info("answer_worker_stopped")
     finally:
         signal.close()
+        interview_signal.close()
         engine.dispose()
 
 

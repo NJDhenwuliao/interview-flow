@@ -1306,3 +1306,45 @@ RLS来源链与领域发布策略见0007及 `docs/iteration-2-extraction.md`。�
 0016在不改已执行迁移的前提下为`model_configs`和`embedding_configs`增加`base_url`，为Embedding配置增加实际`dimensions`和`request_dimensions`；历史固定端点记录通过迁移默认值保留。聊天配置可改名称/地址/模型/Key，版本号使既有待执行任务失效；Embedding配置的地址、模型、维度、请求方式在创建后不可原地改变，需新建配置和重新索引。`embedding_spaces`按规范化端点、模型、维度和参数方式生成独立标识，同维数的其他模型也不能混用；数据库复合外键约束配置与空间的模型及维度匹配。目录按所属用户过滤新空间。
 
 Worker窄领取函数附加对应URL/维度/请求方式；检索向量维度由空间元数据校验，不再固定1024。URL仅允许公网HTTPS标准端口和有限路径；实际请求解析全部DNS结果并固定到已校验IP，同时保留原域名用于Host/SNI/证书验证、禁用代理和跳转。客户端仍须明确同意每次外发/费用，模型Key以既有密文存储。服务别名指向不同权重无法自动检测；Embedding资料与查询可能在提供商权重漂移时不兼容，须人为新建空间并重建。尚未实际调用第三方或升级用户5432数据库；参见`backend/README.md`第12节。
+
+### 24.13 2026-10-01 实施补充：0017 图片面经导入
+
+以下是实际0017迁移增量，不代表其他规划实体已经建表。共58张app表；详细流程与边界见 `docs/iteration-5-image-imports.md`。
+
+| 实体 | 实际增量与约束 |
+| --- | --- |
+| model_configs | purpose=chat/vision、json_mode能力；默认唯一键按空间/所有者/用途，已有配置默认chat；用途不可原地转换 |
+| assets | display_key、client_request_id、storage_cleared_at；原图/重编码副本本地私有存储，上传幂等唯一空间/所有者/请求ID；哈希去重仅当前个人范围 |
+| image_imports | 来源标题/补充文字/模式/演示/两种配置及row_version快照/同意时间/请求哈希/状态/资料和抽取任务关联/警告/删除/CAS |
+| image_import_items | 同空间外键连接导入与资产，有序0—9；图ID和ordinal各自在任务内唯一；状态/尝试次数0—3/租约/错误 |
+| image_recognition_results | 不可变追加批次，图ID+attempt唯一；正文/警告/usage/error/model/prompt/schema/时间；不覆盖成功批次 |
+| document_asset_links / document_segments | 复用原表保存图片顺序及转录Unicode区间/page_no；证据可回到原图，不编造bbox；更正转录产生版本并保留图片关联 |
+| extraction_jobs | review_origin=manual/automatic、automatic_at；自动发布不创建伪人工审计；用户显式核对追加review_decisions后改变展示标记 |
+
+API/Worker运行角色不变。新表全部ENABLE/FORCE RLS；Worker只执行领取/完成/发布/清理等窄函数，无业务表/凭据直接读取权限。NOLOGIN执行者持所需表列授权。自动发布事务与模型尝试分开，失败保留模型结果；删除关闭读取并清理文件，清理失败由Worker对账重试。自动发布只供个人题库，未来统计必须显式处理人工核对来源。
+
+### 24.14 2026-10-02 实施补充：0018 文字模拟面试
+
+实际新增24张app表，总82表；复用target_profiles/session_target及不可变target_profile_versions，不建长期画像。框架版本与流程/保留规则见 `docs/iteration-6-interview-agent.md`。
+
+| 表组 | 内容与约束 |
+| --- | --- |
+| interview_sessions | owner/workspace、目标版本、受控settings、训练/模拟、状态/CAS、workflow/rubric/policy版本、线程、当前item、计数器、配置版本、同意、费用调用上限/重试、完成截止与报告独立状态；私人幂等唯一；当前题同session FK |
+| interview_candidates / interview_candidate_sources | 冻结标准题/题干版本、顺序，同来源occurrence/document/version/classification/review_origin；题目不重复；真实复合FK；通过动态依赖函数检查可用性 |
+| interview_reference_sources | 冻结所选技术资料版本与可空同空间index；修改资料不把新正文混入旧会话 |
+| interview_plan_items / interview_items | 限定候选、ordinal/depth/reason/覆盖状态；已问主问题/追问、parent/root、plan/question/version、prompt/hash、状态与step_key；同会话关系、单步骤唯一 |
+| interview_answers / interview_answer_versions / interview_answer_drafts | 正式容器+不可变正文/submission_key/hash/version；current_version复合FK延迟检查；item唯一正式回答；短期草稿7天及独立CAS，正式提交原子清草稿 |
+| interview_commands / interview_runs | 固定动作、会话seq/请求key/hash/接受回答；interview/report各一个run，队列/租约/epoch，running的session部分唯一；所有写者session先锁 |
+| interview_invocations | step/inputhash/attempt/retry_revision、kind/model快照、execution_token、started/succeeded/failed/outcome_unknown、usage/result；外部调用结果先于领域发布，未知不自动重发 |
+| interview_evidence_bundles / interview_evidence_chunks | 每item唯一检索快照、实际策略/降级原因/version/hash；≤8片/12000字符，chunk/version/label/ordinal/score；固定后不重召回，向量维度与空间检查 |
+| interview_evaluations / interview_assessments | item/回答版本/调用/bundle/rubric关联，唯一item评价，有限动作/追问；五维状态/0–4/理由/不确定性；非scored分数必须NULL |
+| interview_assessment_evidence / interview_assessment_references | 回答Unicode code point左闭右开引文或omission；quote与冻结正文再次SQL核验；独立固定chunk依据与唯一引用 |
+| interview_reports / interview_report_evaluations | 不可变报告版本、session截止/事实摘要/模型建议/调用/hash；固定评价集合；事实报告可无模型结果，失败与session完成分离 |
+| interview_events / interview_tool_calls | 单调seq事实事件；工具名/操作/inputhash/run审计，不复制提示、回答或明文Key |
+| interview_checkpoints / interview_checkpoint_writes | 官方saver契约的typed全snapshot、parent/namespace/checkpoint、metadata与task/channel/index/pending writes；单记录≤256KiB，thread/workspace唯一与租约限定，禁止pickle |
+
+新表全部ENABLE/FORCE RLS。API身份来自有效Cookie摘要；模拟模式的评价/参考片段在结束前受数据库策略隐藏，训练按主问题组完成开放。Worker无直接新表SELECT，通过NOLOGIN执行者的窄函数领取、读取、检索、保存调用、执行有限转换与检查点；不授予任意SQL、通用Graph线程或DDL权。
+
+租约3分钟、generation/report epoch和token共同限制发布，暂停/结束/新命令会撤销旧执行。late invocation仅原token归档；恢复复用成功结果，不重收费。终态检查点/释放失败可重新领取，但终态只能done/read/checkpoint。报告领取、外发和发布前重核评价题目与资料依赖。仅当前item允许检索、Embedding和评价步骤。
+
+删除先墓碑，后台按FK顺序清除关联正文/证据/报告/checkpoint和本会话专用目标版本；session目标FK可空仅用于已删除墓碑。保留最小run/调用用量/工具哈希，不承诺备份或供应商数据即时擦除。正常草稿7天、已结束Graph数据30天；清理依赖现有答案Worker。

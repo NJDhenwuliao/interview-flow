@@ -9,7 +9,8 @@ export interface LibraryQuestion {
 }
 export interface QuestionSource {
   occurrence_id: string; raw_question: string; question_origin: string; extraction_job_id: string
-  document_id: string; source_title: string; evidence: string; is_demo: boolean
+  document_id: string; source_title: string; evidence: string; is_demo: boolean; review_origin?: 'manual' | 'automatic'
+  asset_id?: string | null; page_no?: number | null
   company_raw: string | null; role_raw: string | null
   company_id: string | null; role_id: string | null; company: string | null; role: string | null
   employment: string; recruitment: string; classification_version: number | null

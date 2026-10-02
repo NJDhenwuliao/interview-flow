@@ -11,8 +11,8 @@ from .sources import lock_workspace, SourceService
 # All identifiers are constants; user values are bound parameters.
 EVIDENCE = """
  SELECT l.question_id,o.id AS occurrence_id,o.raw_question,o.question_origin,
-   o.extraction_job_id,j.document_id,j.document_version_id,d.title AS source_title,d.is_demo,
-   s.text_content AS evidence,s.char_start,s.char_end,r.id AS round_id,r.case_id,
+   o.extraction_job_id,j.document_id,j.document_version_id,j.review_origin,d.title AS source_title,d.is_demo,
+   s.text_content AS evidence,s.char_start,s.char_end,s.asset_id,s.page_no,r.id AS round_id,r.case_id,
    p.company_raw,p.role_raw,p.extensions->'evidence_fields' AS raw_fields,
    a.version_no AS classification_version,a.company_id,a.role_id,
    co.name AS company,ro.name AS role,COALESCE(a.employment,'unknown') AS employment,

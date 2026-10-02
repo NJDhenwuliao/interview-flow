@@ -24,7 +24,7 @@ const session = computed(() => store.data.sessions.find((s) => s.id === route.pa
 const currentQuestion = computed(() =>
   store.data.questions.find((q) => q.id === session.value?.questionIds[session.value.turns.length]),
 )
-const isNew = computed(() => route.params.id === 'new')
+const isNew = computed(() => route.path === '/interviews/new' || route.params.id === 'new')
 const selectedId = computed(() =>
   typeof route.query.question === 'string' ? route.query.question : '',
 )

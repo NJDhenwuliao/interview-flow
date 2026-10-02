@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, field
 import os
+from pathlib import Path
 
 from sqlalchemy import URL
 
@@ -27,6 +28,7 @@ class Settings:
     )
     allowed_hosts: tuple[str, ...] = ("localhost", "127.0.0.1", "testserver")
     max_body_bytes: int = 131072
+    upload_root: str = str(Path(__file__).resolve().parent.parent / "uploads")
     # Chosen per deployment. Neither queue data nor user content is stored here.
     redis_prefix: str = "interviewflow:development:v1:rate"
 
@@ -76,6 +78,7 @@ class Settings:
             redis_db=int(os.getenv("REDIS_DB", "0")),
             redis_password=os.getenv("REDIS_PASSWORD"),
             model_encryption_key=os.getenv("MODEL_ENCRYPTION_KEY"),
+            upload_root=os.getenv("UPLOAD_ROOT", defaults.upload_root),
             redis_tls=os.getenv("REDIS_TLS", "false").lower() == "true",
             session_days=int(os.getenv("SESSION_DAYS", "14")),
             allowed_origins=tuple(x.strip().rstrip("/") for x in os.getenv(

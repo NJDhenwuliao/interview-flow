@@ -7,6 +7,7 @@ from fastapi import APIRouter, Header, Query, Request
 
 from .extraction_schema import ExtractionCreate, ModelInput, ModelUpdate, PaidConsent, ReviewInput
 from .library_schema import LibraryFilter, QuestionEdit, ClassificationEdit, MergeInput, TermCreate, WithdrawInput
+from .image_routes import PublicationRetry
 
 
 def extraction_router(config):
@@ -74,6 +75,11 @@ def extraction_router(config):
     def withdraw(job_id: UUID, payload: WithdrawInput, request: Request):
         write(request)
         return request.app.state.extractions.withdraw(token(request), job_id, payload)
+
+    @router.post("/extractions/{job_id}/confirm-automatic")
+    def confirm_automatic(job_id: UUID, payload: PublicationRetry, request: Request):
+        write(request)
+        return request.app.state.extractions.confirm_automatic(token(request), job_id, payload.row_version)
 
     @router.get("/questions")
     def questions(request: Request, filters: Annotated[LibraryFilter, Query()]):

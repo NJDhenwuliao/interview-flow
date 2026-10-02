@@ -41,7 +41,9 @@ class ModelGateway:
         self.vault = vault
         self.transport = transport  # Only injected by offline tests, never from API input.
 
-    def call(self, config: dict, messages: list, *, probe=False) -> tuple[str, dict]:
+    def call(self, config: dict, messages: list, *, probe=False, max_output_tokens=6000) -> tuple[str, dict]:
+        if not isinstance(max_output_tokens, int) or isinstance(max_output_tokens, bool) or not 32 <= max_output_tokens <= 6000:
+            raise ValueError("Output budget outside supported bounds")
         if config["provider"] not in ("deepseek", "openai_compatible"):
             raise ApiError(422, "MODEL_UNSUPPORTED", "不支持的聊天模型协议")
         base_url = config.get("base_url") or "https://api.deepseek.com"
@@ -50,8 +52,8 @@ class ModelGateway:
         started = time.monotonic()
         measured = {}
         payload = {"model": config["model"], "messages": messages, "stream": False,
-                   "max_tokens": 32 if probe else 6000}
-        if not probe:
+                   "max_tokens": 32 if probe else max_output_tokens}
+        if not probe and config.get("json_mode", True):
             payload["response_format"] = {"type": "json_object"}
         try:
             # No automatic retries, redirects or environment proxy credentials.
@@ -89,8 +91,37 @@ class ModelGateway:
             raise failure from None
 
     def probe(self, config):
+        if config.get("purpose") == "vision":
+            from io import BytesIO
+            import base64
+            from PIL import Image
+            buf = BytesIO()
+            Image.new("RGB", (32, 32), "red").save(buf, "PNG")
+            content, usage = self.call(config, [{"role": "user", "content": [
+                {"type": "text", "text": "Describe the color of this image in one word."},
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()}}
+            ]}], probe=True)
+            if "red" not in content.lower() and "红" not in content:
+                raise ApiError(502, "VISION_PROBE_FAILED", "模型未正确识别测试图片，请检查视觉能力")
+            return {"ok": True, "usage": usage}
         _, usage = self.call(config, [{"role": "user", "content": "Reply with OK."}], probe=True)
         return {"ok": True, "usage": usage}
+
+    def transcribe(self, config, tiles):
+        from .image_schema import RecognitionResult
+        prompt = Path(__file__).with_name("prompts").joinpath("image_transcription_v1.txt").read_text(encoding="utf-8")
+        images = []
+        for x, y, url in tiles:
+            images.extend([{"type": "text", "text": f"原图分片坐标 x={x}, y={y}"},
+                           {"type": "image_url", "image_url": {"url": url}}])
+        content, usage = self.call(config, [{"role": "system", "content": prompt},
+                                           {"role": "user", "content": images}])
+        try:
+            return RecognitionResult.model_validate_json(content), usage
+        except ValueError:
+            exc = ApiError(502, "RECOGNITION_INVALID", "图片识别格式不符合要求，请核对后主动重试")
+            exc.usage = usage
+            raise exc from None
 
     def extract(self, config, source: str):
         prompt = Path(__file__).with_name("prompts").joinpath("extraction_v1.txt").read_text(encoding="utf-8")

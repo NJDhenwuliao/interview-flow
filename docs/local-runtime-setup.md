@@ -1,15 +1,18 @@
 # 本机实机测试：运行前配置
 
-更新：2026-09-29。本说明对应 `D:\code3\MJAI` 的当前代码与本机 PostgreSQL。**当前代码和本机用户数据库均为0016**，无需重复升级。
+更新：2026-10-02。本说明对应 `D:\code3\MJAI` 的当前代码与本机 PostgreSQL。**当前代码和本机用户数据库均为0018**，82张app表，无需重复升级。现有运行密码和MODEL_ENCRYPTION_KEY保持原值。本轮面试继续使用原API和三个Worker，复用答案Worker处理面试，不增加供应商环境变量。
 
 ## 1. 本次已完成的数据库操作
 
 - 数据库：`127.0.0.1:5432 / InterviewFlow`，PostgreSQL 18.3。
+- 2026-10-02已先备份核验，再完成 `0017_image_imports` → `0018_interview_agent`，并重复upgrade验证。当前82张app表全部ENABLE/FORCE RLS，0个未验证约束；原58张表的原列行数/内容指纹完全一致。Worker可执行面试领取函数，但不能直接读取会话或凭据表；PUBLIC没有面试领取执行权。
+- 最新用户库备份：`.local-backups/InterviewFlow-before-0018-20261002-155604.dump`，SHA-256为 `e2f0ff8ec83b81157a3b7bf08325e5c5d2308a44541e8368b14b7638bdbb94b4`。同前缀 `-roles.sql.backup` 不含密码，`-audit-before.json` / `-audit-after.json` 记录逐表核查。归档目录与完整解码exit0；未做归档恢复演练。`interview_upgrade_check_v1-before-0018-*` 来自隔离合成库，不能当作用户库备份。
 - 2026-09-28从 `0006_private_workspace` 升级到 `0015_retrieval_guards`；2026-09-29再次备份并升级到 `0016_openai_compatible`。
-- 当前 55 张 app 表均开启 ENABLE/FORCE RLS；没有未验证的约束。
+- 2026-10-01先备份核验再升级至 `0017_image_imports`；当时58张app表均开启ENABLE/FORCE RLS，没有未验证的约束。原有55张表按原列核查行数/内容摘要不变，重复upgrade成功。
+- 0017迁移前用户库备份：`.local-backups/InterviewFlow-before-0017-20261001-144200.dump`，SHA-256为 `c2cf2926afd0756031c35c014e441c47e3e3fdd75d1e5eac93a730ea9d800d8b`；同前缀roles.sql.backup不含密码，audit-before/after.json为逐表核查。归档目录/完整解码exit0；不是恢复演练。144048前缀归档来自隔离测试库，不要误作用户库备份。
 - 原有 40 张表的行数和原列内容指纹一致；原本为空的 `embedding_spaces` 按 0013 迁移新增一条固定模型元数据。
 - 对0016重复执行 `upgrade head` 成功，没有重复执行迁移；升级前后55张表共11行，逐表行数与内容摘要全部一致，RLS仍全部 ENABLE/FORCE，未验证约束为0，Worker没有得到凭据表直接读取权限。
-- 2026-09-28 迁移完成当时，`interviewflow_app` 已启用、`interviewflow_worker` 尚为 NOLOGIN；用户随后报告已成功执行 `backend.provision_runtime --worker`。本次未重新核查密码登录；如果已经按之前步骤启用 Worker，不必再执行下一节。
+- 2026-09-28迁移完成当时Worker尚为NOLOGIN，用户随后成功启用。2026-10-02只读核查API/Worker均为LOGIN、非超级用户/无BYPASSRLS，认证函数执行者仍为NOLOGIN。未重设密码或实际验证运行密码登录；本机无需再执行下一节。
 
 迁移前备份保存在项目的 `.local-backups/`，该目录已加入 Git 忽略：
 
@@ -29,7 +32,7 @@
 | `InterviewFlow-roles-before-0016-20260929-185442.sql.backup` | 迁移前角色定义，未包含角色密码 |
 | `InterviewFlow-audit-before-0016-20260929-185442.json` / `InterviewFlow-audit-after-0016-20260929-185442.json` | 逐表行数/内容摘要以及迁移前后权限和约束核查 |
 
-两次数据库归档均已读取目录并完整解码；未执行恢复演练。备份仍在同一台机器，建议另存一份到你自己的备份位置。数据库归档不代替加密主密钥备份。
+以上历次数据库归档均已读取目录并完整解码；未执行恢复演练。备份仍在同一台机器，建议另存一份到你自己的备份位置。数据库归档不代替图片文件和加密主密钥备份。
 
 ## 2. 首次设置 Worker 数据库密码
 
@@ -64,7 +67,7 @@ try {
 
 API 和三个 Worker 使用**相同的** `MODEL_ENCRYPTION_KEY`，用来加密保存用户的模型 API Key。它与 PostgreSQL 密码、Redis 密码和提供商 API Key 是四种不同的凭据。
 
-如果你已经保存过主密钥，继续使用原值。本次数据库检查显示聊天和 Embedding 配置均为零；如果从未生成过主密钥，可在自己的本机终端执行一次：
+如果你已经保存过主密钥，继续使用原值。只有新环境从未生成过主密钥时，才在自己的本机终端执行一次：
 
 ```powershell
 cd D:\code3\MJAI
@@ -124,7 +127,7 @@ Worker 用户名由代码固定为 `interviewflow_worker`，无需设置 `WORKER
 
 ## 5. 启动及健康检查
 
-1. 启动 PostgreSQL 和 Redis。本次核查时 PostgreSQL 已监听 5432，Redis 默认 6379 未监听；如果你将 Redis 配置为别的端口，同步修改四个运行配置。
+1. 启动 PostgreSQL 和 Redis。本轮确认业务 PostgreSQL 仍监听5432；Redis以你的当前运行状态和健康检查为准。如果你将Redis配置为别的端口，同步修改四个运行配置。
 2. 在 PyCharm 启动 API。
 3. 浏览器访问 `http://127.0.0.1:8000/health/ready`，应返回 `{"database":"ok","redis":"ok"}`。`/health/live` 只检查进程；访问 `/` 返回 404 正常。
 4. 启动三个 Worker，确认出现对应 `worker_ready` 日志。启动 Worker 会处理已排队的任务；`--once` 也会执行任务，并非 dry-run。本次仅执行迁移，没有启动这些进程或调用外部模型。
@@ -139,11 +142,26 @@ npm run dev:live
 
 ## 6. 提供商 API Key
 
-登录真实前端后，点击右上角的用户头像/昵称，在下拉菜单选择“模型设置”。弹窗分为“聊天模型”和“Embedding · 语义检索”两个标签页，分别保存：
+登录真实前端后，点击右上角用户头像/昵称→模型设置。弹窗有聊天、Embedding和图片识别三个标签页：
 
-- 聊天/抽取/答案：由用户填写名称、OpenAI兼容基础URL、模型名称及API Key；现有DeepSeek配置仍可使用。
+- 聊天/抽取/答案/面试：由用户填写名称、OpenAI兼容基础URL、模型名称及API Key；现有DeepSeek配置仍可使用。
 - 向量索引/向量查询：由用户填写独立的名称、兼容基础URL、模型名称、输出维度及API Key；现有硅基流动配置仍可使用。
+- 图片识别：填写名称、兼容基础URL、支持图片的视觉模型名称及API Key；可选择是否发送JSON输出参数。连接测试仅发送系统色块，需确认费用。
 
-不需要将这两种提供商 API Key 填入 PyCharm 环境变量。保存配置不会调用远端；连接测试、抽取、索引、题干向量化、答案生成按页面分别确认，可能产生费用。
+不需要将提供商API Key填入PyCharm环境变量。保存配置不会调用远端；连接测试、图片导入、抽取、索引、题干向量化、答案生成按页面确认，可能产生费用。
 
-停止使用 PyCharm 的停止按钮，或在对应终端按 Ctrl+C。完整功能验收顺序见 `backend/README.md` 第 11 节；图片/OCR和模拟面试尚未实现。
+重启API和三个现有Worker；图片处理由 `backend.extraction_worker` 执行，面试由 `backend.answer_worker` 执行，没有第四个Worker。API和抽取Worker默认使用同一项目根 `uploads/`，无需额外配置；如改目录，双方设置同一个绝对 `UPLOAD_ROOT` 且可写。备份同时保存图片目录和原有加密主密钥。前端运行 `npm run dev:live` → 面经资料 → 图片录入，验收见README第13节。传统OCR仍后置。
+
+## 7. 本轮模拟面试如何开始
+
+原PyCharm四个Python运行配置与端口不变，数据库已由助手完成升级，项目虚拟环境也已安装并锁定LangGraph依赖。保留你之前设置的API运行密码、Worker密码、Redis配置和同一个MODEL_ENCRYPTION_KEY，停止再启动API及三个Worker即可；不要另生成或替换加密主密钥。
+
+前端使用 `npm run dev:live`，进入“模拟面试”→“创建练习”。建议首次选择1道主问题、0次追问、关键词检索和一份自编技术参考，使用已有聊天配置。默认仅选人工核对且非演示的真实被问题目；测试材料或自动整理题需显式勾选纳入。
+
+“无费用检查范围”和“保存设置”不调用模型。进入会话后确认内容外发/费用→制定计划→确认计划→输入并正式提交回答→结束后查看复盘。草稿不发模型、保存7天；模拟模式结束后显示评价，训练模式每组结束后显示。面试排队不动时检查答案Worker日志，刷新不会重新发模型。
+
+模型结果未知不自动收费重试，可保留回答、略过评价继续，或显式同意主动重试（全会话最多两次）。配置修改后在暂停/阻塞页重新绑定；若会话已结束但复盘因配置失效而失败，可在复盘页绑定新模型，再单独重试汇总。工程测试未调用真实供应商，评分尚未人工校准。
+
+完整用户流程、恢复/保留规则和已实现边界见 [面试迭代说明](iteration-6-interview-agent.md) 与README第14节。长期画像、选词问答、收藏复习和语音后置。
+
+停止使用PyCharm停止按钮或对应终端Ctrl+C；取消任务不保证供应商停止已接收的计费请求。

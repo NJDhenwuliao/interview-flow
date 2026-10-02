@@ -135,6 +135,10 @@ function withdraw() {
     notice.value = '已撤回发布；原文仍保留，可重新创建抽取任务。'
   })
 }
+function confirmAutomatic() {
+  if (!detail.value || !confirm('我已核对来源图片、转录、每个问题与分类，确认本次自动整理内容正确。是否记录人工核对？')) return
+  void run(async () => { await extractionApi.confirmAutomatic(detail.value!); await loadDetail(); await list() })
+}
 function refreshConflict() {
   void run(async () => { await loadDetail(true); conflict.value = false; notice.value = '服务器状态已更新，本地草稿仍保留；请核对下方服务器草稿后再提交。' })
 }
@@ -145,14 +149,14 @@ onBeforeUnmount(() => { active = false; generation++; clearTimeout(timer); windo
 </script>
 <template>
   <div class="page">
-    <div class="page-title"><div><div class="eyebrow">EXTRACT · REVIEW · PUBLISH</div><h1>面经整理与审核</h1><p>AI 负责初步整理，你确认事实。未审核的结果不会进入题库。</p></div><button class="button secondary" @click="openModelSettings">模型设置</button></div>
+    <div class="page-title"><div><div class="eyebrow">EXTRACT · REVIEW · PUBLISH</div><h1>面经整理与审核</h1><p>核对问题与真实来源。图片自动入库结果会标明“未经人工核对”。</p></div><button class="button secondary" @click="openModelSettings">模型设置</button></div>
     <p v-if="error" class="error-text" role="alert">{{ error }}</p><p v-if="notice" class="notice" role="status">{{ notice }}</p>
     <section v-if="source" class="extraction-panel">
       <h2>{{ source.title }}</h2><p class="muted">原文 v{{ source.version_no }} · {{ source.raw_text.length }} 字符 · {{ source.is_demo ? '演示材料' : '私人资料' }}</p>
       <details><summary>查看将发送的完整原文</summary><pre>{{ source.raw_text }}</pre></details>
       <label class="field"><span>使用模型</span><select v-model="selectedModel" :disabled="busy"><option value="" disabled>请选择模型</option><option v-for="m in models" :key="m.id" :value="m.id">{{ m.name }} · {{ m.model }}</option></select></label>
       <p v-if="!models.length"><button class="button link" @click="openModelSettings">先添加可用的模型配置</button></p>
-      <label class="check-label"><input v-model="consent" type="checkbox" :disabled="busy" />我同意将此版本完整原文发送给 DeepSeek，并承担可能产生的费用。超时不自动重试。</label>
+      <label class="check-label"><input v-model="consent" type="checkbox" :disabled="busy" />我同意将此版本完整原文发送给所选模型供应商，并承担可能产生的费用。超时不自动重试。</label>
       <div class="form-actions"><button class="button primary" :disabled="busy || !consent || !selectedModel || dirty" @click="create">确认发送并创建任务</button></div>
     </section>
     <div class="section-heading"><h2>整理任务</h2><div class="form-actions"><RouterLink v-if="sourceId()" to="/extractions" class="button secondary">全部任务</RouterLink><button class="button secondary" :disabled="busy" @click="run(list)">刷新列表</button></div></div>
@@ -166,6 +170,8 @@ onBeforeUnmount(() => { active = false; generation++; clearTimeout(timer); windo
     <div class="pagination"><span>第 {{ page }} 页</span><div><button class="button secondary" :disabled="busy || page <= 1" @click="changePage(page - 1)">上一页</button><button class="button secondary" :disabled="busy || !hasMore" @click="changePage(page + 1)">下一页</button></div></div>
     <section v-if="detail" class="review-area">
       <div class="section-heading"><h2>{{ jobLabels[detail.status] }} · {{ detail.source_title }}</h2><RouterLink :to="{ path: '/materials', query: { source: detail.document_id } }" class="button secondary">查看来源</RouterLink></div>
+      <p v-if="detail.status === 'approved' && detail.review_origin === 'automatic'" class="live-notice">AI 自动整理入库 · 未经人工核对。请核对原图与证据；有误可撤回并修正转录。</p>
+      <button v-if="detail.status === 'approved' && detail.review_origin === 'automatic'" class="button secondary" :disabled="busy || detail.stale" @click="confirmAutomatic">我已人工核对全部结果</button>
       <p v-if="detail.stale" class="error-text">原文已有新版本，此结果不能继续保存或入库；旧版派生题目已从题库隐藏。请为当前版本重新抽取。</p>
       <p v-if="detail.status === 'queued' || detail.status === 'running'" role="status">后台处理中，页面将自动更新。离开页面不会取消任务。</p>
       <p v-if="detail.error_code" class="error-text">任务失败：{{ detail.error_code }}。未自动重试；请核对配置与原文后自行创建新任务。请求结果未知时可能已经计费。</p>

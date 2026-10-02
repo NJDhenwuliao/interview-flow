@@ -3,10 +3,12 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, useId } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { extractionApi, type ModelConfig } from '@/services/extractionApi'
 import EmbeddingSettings from '@/components/EmbeddingSettings.vue'
+import VisionSettings from '@/components/VisionSettings.vue'
 const props = defineProps<{ embedded?: boolean }>()
-const emit = defineEmits<{ changed: [kind: 'chat' | 'embedding'] }>()
+const emit = defineEmits<{ changed: [kind: 'chat' | 'embedding' | 'vision'] }>()
+const vision = ref<InstanceType<typeof VisionSettings>>()
 const embedding = ref<InstanceType<typeof EmbeddingSettings>>()
-const tab = ref<'chat' | 'embedding'>('chat')
+const tab = ref<'chat' | 'embedding' | 'vision'>('chat')
 const tabId = useId()
 const models = ref<ModelConfig[]>([])
 const busy = ref(false)
@@ -17,8 +19,8 @@ const form = reactive({ name: '', base_url: 'https://api.deepseek.com', model: '
   api_key: '', is_default: false, enabled: true })
 const snapshot = ref(JSON.stringify(form))
 const dirty = computed(() => JSON.stringify(form) !== snapshot.value)
-const isBusy = computed(() => busy.value || !!embedding.value?.busy)
-const hasDraft = computed(() => dirty.value || !!embedding.value?.dirty)
+const isBusy = computed(() => busy.value || !!embedding.value?.busy || !!vision.value?.busy)
+const hasDraft = computed(() => dirty.value || !!embedding.value?.dirty || !!vision.value?.dirty)
 defineExpose({ isBusy, hasDraft })
 let alive = true
 const message = (e: unknown) => e instanceof Error ? e.message : '操作失败，请重试'
@@ -69,7 +71,9 @@ onBeforeUnmount(() => { alive = false; form.api_key = ''; models.value = [] })
 function tabKey(event: KeyboardEvent) {
   if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
   event.preventDefault()
-  tab.value = event.key === 'Home' ? 'chat' : event.key === 'End' ? 'embedding' : tab.value === 'chat' ? 'embedding' : 'chat'
+  const tabs = ['chat', 'embedding', 'vision'] as const
+  tab.value = event.key === 'Home' ? 'chat' : event.key === 'End' ? 'vision'
+    : tabs[(tabs.indexOf(tab.value) + (event.key === 'ArrowLeft' ? 2 : 1)) % 3]!
   document.getElementById(`${tabId}-${tab.value}`)?.focus()
 }
 </script>
@@ -80,6 +84,7 @@ function tabKey(event: KeyboardEvent) {
     <div class="model-tabs" role="tablist" aria-label="模型类型" @keydown="tabKey">
       <button :id="`${tabId}-chat`" role="tab" :aria-selected="tab === 'chat'" :aria-controls="`${tabId}-chat-panel`" :tabindex="tab === 'chat' ? 0 : -1" @click="tab = 'chat'">聊天模型</button>
       <button :id="`${tabId}-embedding`" role="tab" :aria-selected="tab === 'embedding'" :aria-controls="`${tabId}-embedding-panel`" :tabindex="tab === 'embedding' ? 0 : -1" @click="tab = 'embedding'">Embedding · 语义检索</button>
+      <button :id="`${tabId}-vision`" role="tab" :aria-selected="tab === 'vision'" :aria-controls="`${tabId}-vision-panel`" :tabindex="tab === 'vision' ? 0 : -1" @click="tab = 'vision'">图片识别</button>
     </div>
     <section v-show="tab === 'chat'" :id="`${tabId}-chat-panel`" role="tabpanel" :aria-labelledby="`${tabId}-chat`">
     <p class="muted">聊天模型采用 OpenAI 兼容的 Chat Completions 接口。填写 API 基础 URL（例如 https://api.deepseek.com 或 https://api.openai.com/v1），系统会追加 /chat/completions。保存不发送资料；抽取与答案请求会发往所选地址。修改配置会使绑定旧版本的未完成任务失效。</p>
@@ -109,6 +114,9 @@ function tabKey(event: KeyboardEvent) {
       </section>
     </div>
     </section>
+    <section v-show="tab === 'vision'" :id="`${tabId}-vision-panel`" role="tabpanel" :aria-labelledby="`${tabId}-vision`">
+      <VisionSettings ref="vision" @changed="emit('changed', 'vision')" />
+    </section>
     <section v-show="tab === 'embedding'" :id="`${tabId}-embedding-panel`" role="tabpanel" :aria-labelledby="`${tabId}-embedding`">
       <EmbeddingSettings ref="embedding" :embedded="embedded" @changed="emit('changed', 'embedding')" />
     </section>
@@ -119,7 +127,7 @@ function tabKey(event: KeyboardEvent) {
 .model-panel { background: var(--surface, white); border: 1px solid var(--line); border-radius: 12px; padding: 24px; margin-bottom: 16px; }
 .model-panel p { overflow-wrap:anywhere; }
 .embedded { padding:0; }.settings-intro { color:var(--muted); font-size:13px; line-height:1.7; }
-.model-tabs { display:flex; gap:6px; border-bottom:1px solid var(--line); margin:20px 0; }
+.model-tabs { display:flex; flex-wrap:wrap; gap:6px; border-bottom:1px solid var(--line); margin:20px 0; }
 .model-tabs button { border:0; border-bottom:2px solid transparent; background:transparent; padding:12px 16px; color:var(--muted); font-weight:600; font-size:13px; }
 .model-tabs button[aria-selected=true] { color:var(--primary); border-bottom-color:var(--primary); }
 .model-tabs button:focus-visible { outline:2px solid var(--primary); outline-offset:-3px; }

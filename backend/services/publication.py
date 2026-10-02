@@ -70,12 +70,18 @@ def publish(c, job, result, source, is_demo):
                 "relation_kind": "uncertain", "review_state": "approved"})
             for question in round_item.questions:
                 start = source.index(question.evidence)
+                image_segment = c.execute(text("""SELECT asset_id,page_no FROM app.document_segments
+                  WHERE document_version_id=:v AND parser_version='image-transcription-v1'
+                    AND char_start<=:start AND char_end>=:end ORDER BY segment_no LIMIT 1"""),
+                  {"v": job["document_version_id"], "start": start, "end": start + len(question.evidence)}).mappings().first()
                 segment = insert("document_segments", [
                     "document_version_id", "parser_version", "parse_revision", "segment_no",
-                    "text_content", "char_start", "char_end"], {
+                    "text_content", "char_start", "char_end", "asset_id", "page_no"], {
                     "document_version_id": job["document_version_id"], "parser_version": "reviewed-extraction-v1",
                     "parse_revision": parse_revision, "segment_no": ordinal, "text_content": question.evidence,
-                    "char_start": start, "char_end": start + len(question.evidence)})
+                    "char_start": start, "char_end": start + len(question.evidence),
+                    "asset_id": image_segment["asset_id"] if image_segment else None,
+                    "page_no": image_segment["page_no"] if image_segment else None})
                 ordinal += 1
                 occurrence = insert("question_occurrences", [
                     "round_id", "source_link_id", "document_version_id", "segment_id",

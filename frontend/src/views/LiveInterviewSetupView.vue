@@ -1,0 +1,112 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { onBeforeRouteLeave, RouterLink, useRoute, useRouter } from 'vue-router'
+import { interviewApi, type InterviewSettings, type ScopePreview } from '@/services/interviewApi'
+import { extractionApi, type ModelConfig } from '@/services/extractionApi'
+import { answerApi, type ReferenceSummary } from '@/services/answerApi'
+import { libraryApi, parseLibraryQuery, libraryQuery, employments, recruitments, kinds, type Term } from '@/services/libraryApi'
+import { retrievalApi, type EmbeddingConfig } from '@/services/retrievalApi'
+import { useModelConfigUpdates, useModelSettings } from '@/composables/useModelSettings'
+const route = useRoute(), router = useRouter(), settingsDialog = useModelSettings()
+const models = ref<ModelConfig[]>([]), embeddings = ref<EmbeddingConfig[]>([]), refs = ref<ReferenceSummary[]>([]), terms = ref<Term[]>([])
+const selectedRefs = ref<string[]>([]), model = ref(''), embedding = ref(''), strategy = ref<'keyword' | 'hybrid'>('keyword')
+const filters = reactive(parseLibraryQuery(route.query).filters)
+const form = reactive({ role: '', company: '', employment: 'unknown', recruitment: 'unknown', required: null as number | null,
+  experience: null as number | null, description: '', salary: '', topics: '', mode: 'simulation' as 'simulation' | 'training',
+  count: typeof route.query.question_id === 'string' ? 1 : 6, followups: 2, minutes: 30, automatic: false, demo: false, fallback: false })
+const busy = ref(false), error = ref(''), preview = ref<ScopePreview | null>(null), edited = ref(false), refsMore = ref(false)
+let active = true, generation = 0, refPage = 1, retry: { signature: string; key: string } | null = null
+const scope = computed(() => ({
+  filters: Object.fromEntries(Object.entries(libraryQuery(filters)).filter(([k]) => k !== 'page').map(([k, v]) => [k, k === 'demo' ? v === 'true' : v])),
+  question_id: typeof route.query.question_id === 'string' ? route.query.question_id : null,
+  include_automatic: form.automatic, include_demo: form.demo,
+}))
+const previewBody = computed(() => ({ scope: scope.value, reference_ids: selectedRefs.value, strategy: strategy.value,
+  embedding_config_id: strategy.value === 'hybrid' ? embedding.value || null : null,
+  embedding_config_version: strategy.value === 'hybrid' ? embeddings.value.find(e => e.id === embedding.value)?.row_version || null : null }))
+watch([previewBody, () => form], () => { preview.value = null; generation++; edited.value = true }, { deep: true })
+async function configs() {
+  const [m, e] = await Promise.all([extractionApi.models(), retrievalApi.configs()])
+  if (!active) return
+  models.value = m.filter(x => x.enabled); embeddings.value = e.filter(x => x.enabled)
+  if (!model.value) model.value = models.value.find(x => x.is_default)?.id || models.value[0]?.id || ''
+  preview.value = null; generation++
+}
+useModelConfigUpdates('chat', () => { void configs().catch(e => { if (active) error.value = String(e) }) })
+useModelConfigUpdates('embedding', () => { void configs().catch(e => { if (active) error.value = String(e) }) })
+async function loadRefs() {
+  const r = await answerApi.references(refPage)
+  if (active) { refs.value.push(...r.items); refsMore.value = r.has_more }
+}
+onMounted(async () => {
+  try { const [, t] = await Promise.all([configs(), libraryApi.terms(), loadRefs()]); if (active) { terms.value = t; edited.value = false } }
+  catch (e) { if (active) error.value = e instanceof Error ? e.message : '加载配置失败' }
+})
+onBeforeUnmount(() => { active = false; generation++ })
+onBeforeRouteLeave(to => to.path === '/login' || !edited.value || confirm('离开将丢弃当前面试设置，是否继续？'))
+async function check() {
+  const revision = generation
+  busy.value = true; error.value = ''
+  try { const value = await interviewApi.preview(previewBody.value); if (active && revision === generation) preview.value = value }
+  catch (e) { if (active) error.value = e instanceof Error ? e.message : '范围检查失败' }
+  finally { if (active) busy.value = false }
+}
+async function create() {
+  if (!preview.value) return
+  const m = models.value.find(x => x.id === model.value)
+  if (!m) { error.value = '请选择可用聊天配置'; return }
+  const body: InterviewSettings = {
+    ...previewBody.value, target: { role: form.role.trim(), company: form.company, employment: form.employment,
+      recruitment: form.recruitment, required_experience_months: form.required === null || String(form.required) === '' ? null : Number(form.required),
+      candidate_experience_months: form.experience === null || String(form.experience) === '' ? null : Number(form.experience),
+      description: form.description, salary_context: form.salary, topics: form.topics.split(/[,，]/).map(x => x.trim()).filter(Boolean) },
+    mode: form.mode, question_limit: form.count, followup_limit: form.followups, minutes: form.minutes,
+    allow_keyword_fallback: form.fallback, model_config_id: m.id, model_config_version: m.row_version, scope_hash: preview.value.scope_hash,
+  }
+  const signature = JSON.stringify(body)
+  if (retry?.signature !== signature) retry = { signature, key: crypto.randomUUID() }
+  busy.value = true; error.value = ''
+  try { const s = await interviewApi.create(body, retry.key); if (active) { edited.value = false; await router.push('/interviews/'+s.id) } }
+  catch (e) { if (active) error.value = e instanceof Error ? e.message : '创建失败，请保留设置重试' }
+  finally { if (active) busy.value = false }
+}
+</script>
+<template>
+  <div class="page setup">
+    <RouterLink to="/interviews" class="back-link">← 面试记录</RouterLink>
+    <div class="page-title"><div><div class="eyebrow">DESIGN YOUR PRACTICE</div><h1>创建面试练习</h1><p>先确定目标与题库范围，再确认本次外发。保存设置不会调用模型。</p></div></div>
+    <form @submit.prevent="create">
+      <fieldset :disabled="busy">
+        <section class="panel"><div class="panel-heading"><span class="step">01</span><div><h2>求职目标</h2><p>用于问题深度和反馈背景，公司背景不自动限制题库范围。</p></div></div>
+          <div class="grid"><label class="field"><span>目标岗位 *</span><input v-model="form.role" required maxlength="500" placeholder="例如：Agent 开发工程师" /></label><label class="field"><span>目标公司</span><input v-model="form.company" maxlength="500" placeholder="可选，仅作为背景" /></label>
+          <label class="field"><span>用工类型</span><select v-model="form.employment"><option v-for="(label, key) in employments" :key="key" :value="key">{{ label }}</option></select></label><label class="field"><span>招聘类型</span><select v-model="form.recruitment"><option v-for="(label, key) in recruitments" :key="key" :value="key">{{ label }}</option></select></label>
+          <label class="field"><span>岗位要求经验（月）</span><input v-model.number="form.required" type="number" min="0" max="600" placeholder="未知留空" /></label><label class="field"><span>你的实际经验（月）</span><input v-model.number="form.experience" type="number" min="0" max="600" placeholder="未知留空" /></label></div>
+          <label class="field"><span>岗位职责 / 希望侧重</span><textarea v-model="form.description" maxlength="2000" rows="3" placeholder="例如：RAG、工具调用、任务恢复与工程落地" /></label><div class="grid"><label class="field"><span>期望知识点（逗号分隔，最多8个）</span><input v-model="form.topics" maxlength="480" /></label><label class="field"><span>薪资背景（可选）</span><input v-model="form.salary" maxlength="500" placeholder="不以薪资直接决定难度" /></label></div>
+        </section>
+        <section class="panel"><div class="panel-heading"><span class="step">02</span><div><h2>本次题库范围</h2><p>同一条面经来源须同时满足筛选条件。默认真实被问、人工核对、非演示材料。</p></div></div>
+          <p v-if="scope.question_id" class="notice">从指定题目开始单题练习，可在来源策略中显式纳入自动整理或演示材料。</p>
+          <div v-else class="grid"><label class="field"><span>严格限定公司</span><select v-model="filters.company_id"><option value="">全部公司</option><option v-for="t in terms.filter(t => t.kind === 'company')" :key="t.id" :value="t.id">{{ t.name }}</option></select></label><label class="field"><span>岗位分类</span><select v-model="filters.role_id"><option value="">全部岗位</option><option v-for="t in terms.filter(t => t.kind === 'role')" :key="t.id" :value="t.id">{{ t.name }}</option></select></label><label class="field"><span>知识点（完整标签）</span><input v-model="filters.topic" maxlength="60" /></label><label class="field"><span>题型</span><select v-model="filters.kind"><option value="">全部</option><option v-for="(label, key) in kinds" :key="key" :value="key">{{ label }}</option></select></label></div>
+          <div class="checks"><label><input v-model="form.automatic" type="checkbox" /> 纳入 AI 自动整理、未经人工核对的来源</label><label><input v-model="form.demo" type="checkbox" /> 纳入演示材料</label></div>
+        </section>
+        <section class="panel"><div class="panel-heading"><span class="step">03</span><div><h2>练习方式与边界</h2><p>每个主题最多两次追问；你可以随时暂停或结束。</p></div></div>
+          <div class="mode-grid"><label :class="{ selected: form.mode === 'simulation' }"><input v-model="form.mode" type="radio" value="simulation" /><strong>模拟模式</strong><p>作答期间隐藏评分，结束后统一复盘。</p></label><label :class="{ selected: form.mode === 'training' }"><input v-model="form.mode" type="radio" value="training" /><strong>训练模式</strong><p>完成每组主问题及追问后查看反馈。</p></label></div>
+          <div class="grid"><label class="field"><span>主问题数（1–10）</span><input v-model.number="form.count" :readonly="!!scope.question_id" type="number" min="1" max="10" required /></label><label class="field"><span>每题追问上限（0–2）</span><input v-model.number="form.followups" type="number" min="0" max="2" required /></label><label class="field"><span>练习时间上限（分钟）</span><input v-model.number="form.minutes" type="number" min="5" max="90" required /></label></div>
+        </section>
+        <section class="panel"><div class="panel-heading"><span class="step">04</span><div><h2>模型与技术参考</h2><p>参考资料支持技术评价；资料不足时允许不评分。</p></div><button type="button" class="button secondary" @click="settingsDialog">模型设置</button></div>
+          <label class="field"><span>聊天模型配置 *</span><select v-model="model" required><option value="">请选择</option><option v-for="m in models" :key="m.id" :value="m.id">{{ m.name }} · {{ m.model }}</option></select></label>
+          <div class="reference-list"><label v-for="r in refs" :key="r.id"><input v-model="selectedRefs" type="checkbox" :value="r.id" :disabled="selectedRefs.length >= 10 && !selectedRefs.includes(r.id)" /><span>{{ r.title }} <small class="muted">v{{ r.version_no }}</small></span></label><p v-if="!refs.length" class="muted">尚无技术参考，可先创建练习；技术维度将注明证据不足。</p><button v-if="refsMore" type="button" class="button secondary" @click="refPage++; loadRefs()">更多参考资料</button></div>
+          <label class="field"><span>评价检索方式</span><select v-model="strategy"><option value="keyword">关键词检索 · 无查询 Embedding 费用</option><option value="hybrid">关键词 + 向量 · 需要资料索引与查询费用</option></select></label>
+          <template v-if="strategy === 'hybrid'"><label class="field"><span>Embedding 配置</span><select v-model="embedding" required><option value="">请选择</option><option v-for="e in embeddings" :key="e.id" :value="e.id">{{ e.name }} · {{ e.model }}</option></select></label><label><input v-model="form.fallback" type="checkbox" /> 允许本次在索引或 Embedding 不可用时明确降级关键词</label></template>
+        </section>
+        <section class="panel preview"><h2>检查范围并保存</h2><p>本次最多 {{ 2 + form.count * (1 + form.followups) }} 次聊天调用，主动重试另限两次；实际用量与费用由供应商返回和账单确定。</p>
+          <button type="button" class="button secondary" @click="check">无费用检查范围</button>
+          <div v-if="preview" class="preview-result" role="status"><strong>{{ preview.candidate_count }} 道有效候选题</strong><span>{{ preview.reference_count }} 份参考资料{{ preview.missing_indexes ? ` · ${preview.missing_indexes} 份缺少索引` : '' }}</span><p>{{ preview.topics.join(' · ') || '暂无知识点标签' }}</p></div>
+          <p v-if="error" class="error-text" role="alert">{{ error }}</p><div class="form-actions"><RouterLink to="/interviews" class="button secondary">返回</RouterLink><button class="button primary" :disabled="!preview || preview.candidate_count < form.count">保存设置并查看外发确认</button></div>
+        </section>
+      </fieldset>
+    </form>
+  </div>
+</template>
+<style scoped>
+.setup{max-width:1040px}.back-link{display:inline-block;margin-bottom:22px}.panel{background:white;border:1px solid var(--line);padding:28px;border-radius:14px;margin:20px 0}.panel-heading{display:flex;align-items:start;gap:16px;margin-bottom:20px}.panel-heading h2{margin:0;font-size:19px}.panel-heading p,.preview p{color:var(--muted);line-height:1.7}.panel-heading button{margin-left:auto;flex-shrink:0}.step{display:grid;place-items:center;width:36px;height:36px;border-radius:10px;background:#edf6f0;color:#34845c;font-weight:700;flex-shrink:0}.grid,.mode-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}.field{margin:14px 0}.mode-grid>label{padding:20px;border:1px solid var(--line);border-radius:12px;cursor:pointer}.mode-grid .selected{border-color:#3d9369;background:#f3f9f5}.mode-grid strong{margin-left:10px}.mode-grid p{color:var(--muted);line-height:1.7}.checks,.reference-list{display:flex;flex-direction:column;gap:16px;margin:18px 0}.reference-list{max-height:280px;overflow:auto}.reference-list label{display:flex;gap:10px;align-items:center}.preview-result{margin-top:20px;padding:20px;background:#f4f8f5;border-radius:10px}.preview-result strong,.preview-result span{display:block;margin-bottom:8px}fieldset{border:0;padding:0;margin:0;min-width:0}@media(max-width:600px){.grid,.mode-grid{grid-template-columns:1fr}.panel{padding:20px}.panel-heading{flex-wrap:wrap}}
+</style>

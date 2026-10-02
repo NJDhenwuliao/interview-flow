@@ -88,6 +88,7 @@ class SourceSummary(BaseModel):
     row_version: int
     version_no: int
     is_demo: bool
+    source_type: Literal["manual", "upload", "authorized_api", "permitted_web"] = "manual"
     status: Literal["saved"] = "saved"
 
 
