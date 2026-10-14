@@ -14,8 +14,8 @@ const testPort = process.env.CI ? 4173 : 5174
  */
 export default defineConfig({
   testDir: './e2e',
-  // Live account-menu coverage has a separate server configuration and API stubs.
-  testIgnore: ['account-menu.spec.ts', 'image-import.spec.ts', 'interviews.spec.ts'],
+  // Authenticated live coverage has a separate server configuration and API stubs.
+  testIgnore: ['account-menu.spec.ts', 'image-import.spec.ts', 'interviews.spec.ts', 'learning.spec.ts', 'study-real.spec.ts'],
   /* Maximum time one test can run for. */
   timeout: 30 * 1000,
   expect: {

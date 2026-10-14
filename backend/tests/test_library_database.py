@@ -5,10 +5,10 @@ from uuid import uuid4
 
 from sqlalchemy import text
 
-from backend.extraction_schema import ExtractionResult, ReviewInput
-from backend.library_schema import LibraryFilter, QuestionEdit, ClassificationEdit, MergeInput, TermCreate, WithdrawInput
-from backend.schemas import SourceCreate, SourceUpdate
-from backend.services.library import LibraryService
+from backend.modules.extraction.schemas import ExtractionResult, ReviewInput
+from backend.modules.library.schemas import LibraryFilter, QuestionEdit, ClassificationEdit, MergeInput, TermCreate, WithdrawInput
+from backend.modules.sources.schemas import SourceCreate, SourceUpdate
+from backend.modules.library.service import LibraryService
 from backend.tests import test_extraction_database as fixtures
 from backend.tests.test_extraction import RESULT, SOURCE
 

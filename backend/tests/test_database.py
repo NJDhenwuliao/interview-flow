@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import psycopg
 from psycopg import sql
-from backend.app_db import HEAD
+from backend.infrastructure.database.session import HEAD
 
 
 @unittest.skipUnless(os.environ.get("INTERVIEWFLOW_DB_TEST") == "1", "Set INTERVIEWFLOW_DB_TEST=1 to run database integration tests")
@@ -51,7 +51,7 @@ class DatabaseTests(unittest.TestCase):
     def test_schema_and_rls(self):
         rows = self.db.execute("""SELECT relname,relrowsecurity,relforcerowsecurity FROM pg_class c
             JOIN pg_namespace n ON c.relnamespace=n.oid WHERE n.nspname='app' AND c.relkind='r'""").fetchall()
-        self.assertEqual(len(rows), 82)
+        self.assertEqual(len(rows), 93)
         self.assertTrue(all(enabled and forced for _, enabled, forced in rows))
         self.assertEqual(self.insert("SELECT version_num FROM public.alembic_version"), HEAD)
 
@@ -110,11 +110,11 @@ class DatabaseTests(unittest.TestCase):
 
     def test_study_event_idempotency_constraint(self):
         question, _ = self.question()
-        statement = """INSERT INTO app.study_events(workspace_id,owner_user_id,question_workspace_id,question_id,event_kind,occurred_at,client_event_id)
-            VALUES (%s,%s,%s,%s,'favorite_added',now(),'same-event')"""
+        statement = """INSERT INTO app.study_events(workspace_id,owner_user_id,question_workspace_id,question_id,event_kind,occurred_at,client_event_id,event_sequence)
+            VALUES (%s,%s,%s,%s,'favorite_added',now(),'same-event',%s)"""
         params = (self.workspace, self.user, self.workspace, question)
-        self.db.execute(statement, params)
-        self.reject(statement, params)
+        self.db.execute(statement, (*params,1))
+        self.reject(statement, (*params,2))
 
     def test_occurrence_cannot_mix_source_versions(self):
         _, first_version = self.document()

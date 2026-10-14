@@ -2,6 +2,9 @@
 import { onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { emptyFilters, employments, filterKeys, kinds, libraryApi, libraryQuery, origins, parseLibraryQuery, recruitments, type LibraryQuestion, type Term } from '@/services/libraryApi'
+import { learningApi } from '@/services/learningApi'
+import { learningChanged, useLearningCommand } from '@/composables/useLearning'
+import ReviewScheduleDialog from '@/components/ReviewScheduleDialog.vue'
 const route = useRoute()
 const router = useRouter()
 const filters = reactive(emptyFilters())
@@ -12,6 +15,22 @@ const total = ref(0)
 const more = ref(false)
 const busy = ref(false)
 const error = ref('')
+const scheduling = ref<LibraryQuestion>()
+const { busy: learningBusy, error: learningError, uncertain, run } = useLearningCommand()
+const favoritePending = new Map<string, { row_version:number;question_version_id:string;is_favorite:boolean }>()
+async function favorite(q: LibraryQuestion) {
+  if(learningBusy.value)return
+  let body=favoritePending.get(q.id)
+  if(!body){
+    const s = await learningApi.state(q.id).catch(e => { learningError.value=String(e);return null })
+    if (!s || !active) return
+    body={row_version:s.row_version,question_version_id:s.question_version_id,is_favorite:!s.is_favorite}
+    favoritePending.set(q.id,body)
+  }
+  const r=await run([q.id,body],key=>learningApi.write(`/questions/${q.id}/state`,body,key,'PUT'))
+  if(r){favoritePending.delete(q.id);learningChanged(r.learning_revision);learningError.value=r.state.is_favorite?'已收藏，可在学习中心查看':'已取消收藏'}
+  else if(!uncertain.value)favoritePending.delete(q.id)
+}
 let active = true
 let controller: AbortController | undefined
 async function load() {
@@ -43,6 +62,8 @@ onBeforeUnmount(() => { active = false; controller?.abort() })
 </script>
 <template>
   <div class="page">
+    <p v-if="learningError" role="status">{{learningError}}</p>
+    <ReviewScheduleDialog v-if="scheduling" :question-id="scheduling.id" :question-version-id="scheduling.question_version_id || ''" @close="scheduling=undefined" @saved="scheduling=undefined" />
     <div class="page-title"><div><div class="eyebrow">YOUR TARGETED QUESTION LIBRARY</div><h1>目标化题库</h1><p>按求职目标筛选，保留每一条真实来源。</p></div><div class="form-actions"><RouterLink :to="{ path: '/interviews/new', query: route.query }" class="button secondary">按当前范围练习</RouterLink><RouterLink to="/extractions" class="button primary">整理面经</RouterLink></div></div>
     <form class="filter-panel" @submit.prevent="navigate()">
       <label class="field"><span>问题关键词</span><input v-model="filters.search" maxlength="120" placeholder="例如：事务隔离" /></label>
@@ -62,6 +83,7 @@ onBeforeUnmount(() => { active = false; controller?.abort() })
     <template v-else-if="!error">
       <div class="section-title"><h2>{{ total }} 道匹配标准题</h2><span class="muted">{{ filterKeys.filter(k => parseLibraryQuery(route.query).filters[k]).length }} 项筛选已应用</span></div>
       <article v-for="q in questions" :key="q.id" class="question-card">
+        <div class="form-actions"><button class="button secondary" :disabled="learningBusy" @click="favorite(q)">收藏 / 取消收藏</button><button class="button secondary" @click="scheduling=q">加入复习</button></div>
         <div class="tag-row"><span class="tag green">{{ kinds[q.question_kind] }}</span><span v-for="topic in q.topic_labels" :key="topic" class="tag">{{ topic }}</span></div>
         <h2><RouterLink :to="{ path: `/explore/questions/${q.id}`, query: route.query }">{{ q.title }}</RouterLink></h2>
         <div class="question-footer"><span class="muted">匹配 {{ q.matched_source_count }} / {{ q.source_count }} 条有效来源 · 题目 v{{ q.version_no }}</span><RouterLink :to="{ path: `/explore/questions/${q.id}`, query: route.query }">查看详情与证据 →</RouterLink></div>

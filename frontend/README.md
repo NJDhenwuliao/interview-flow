@@ -1,13 +1,13 @@
 # InterviewFlow_vue
 
-## InterviewFlow 当前启动模式（2026-09-16）
+## InterviewFlow 当前启动模式（2026-10-04）
 
 - `npm run dev`：原有 Mock 演示。
-- `npm run dev:live`：真实认证/个人资料库，需先完成后端 0006 迁移和独立运行角色配置。
+- `npm run dev:live`：真实认证/面经与图片/题库/答案/面试/学习中心/选词助手，后端要求0021及受限运行角色；本机已备份升级。
 - `npm run build:live`：真实模式构建；普通 `npm run build` 使用默认模式，两者写入同一个 dist，后运行者覆盖构建产物。
 - `npm run test:unit -- --run`：单元测试。
 
-完整配置、接口和验收步骤见 [后端启动说明](../backend/README.md)。真实模式下尚未实现的 AI 页面明确显示待接入，不自动降级为 Mock 数据。以下是保留的原模板工具说明。
+完整配置、接口和验收步骤见 [后端启动说明](../backend/README.md)。7B-1助手验收见[实际实现](../docs/iteration-7b-study-assistant.md)；后台调用使用用户页面模型配置，不自动降级为Mock。尚未实现页面仍明确待接入。以下是保留的原模板工具说明。
 
 This template should help get you started developing with Vue 3 in Vite.
 

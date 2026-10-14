@@ -1,13 +1,15 @@
 # InterviewFlow 数据库运行说明
 
-> 2026-10-02 状态更新：当前API/Worker要求 `0018_interview_agent`，82张app表。0018新增文字面试、评价/报告、租约调用尝试和受限LangGraph检查点。用户库执行状态见 [本机运行配置](../docs/local-runtime-setup.md)；面试说明见README第14节。
+> 2026-10-04 状态更新：当前代码及用户5432库为 `0021_study_assistant`，93张app表。新增选词学习助手七表、笔记来源关联、固定证据/命令/任务与失效传播；不新增Worker。备份和恢复核查见 [本机运行配置](../docs/local-runtime-setup.md)，学习助手验收见README第16节。
+
+2026-10-12目录更新：运行连接位于 `infrastructure/database/session.py`，管理员迁移配置位于 `infrastructure/database/migration_config.py`，管理脚本实现位于 `cli/`；旧管理模块入口仍兼容。Alembic环境导入已同步，历史revision内容不变，本轮未连接、备份或升级用户库。目录导航见 [后端结构说明](../docs/backend-structure.md)。
 
 ## 当前落地范围
 
 本机数据库：`localhost:5432`，数据库名严格保留大小写 `InterviewFlow`，UTF-8。
-历史验证环境：PostgreSQL 18.3、pgvector 0.8.5、Python 3.13.5。当前已实现 Redis 限流/健康检查代码；本轮未做真实 Redis 联调。
+历史验证环境：PostgreSQL 18.3、pgvector 0.8.5、Python 3.13.5。当前已实现 Redis 限流/健康检查代码；7B浏览器已使用真实Redis测试DB15，未做停启故障测试。
 
-按照根目录 `SQL_Desgin.md` 第21节分阶段实施，迁移到0018后共 **82张app业务表**，另有 `public.alembic_version`：
+按照根目录 `SQL_Desgin.md` 第21节分阶段实施，迁移到0021后共 **93张app业务表**，另有 `public.alembic_version`：
 
 | 迁移 | 范围 |
 | --- | --- |
@@ -29,10 +31,13 @@
 | `0016_openai_compatible`（用户库已执行） | 聊天及Embedding基础URL/模型配置；变维Embedding身份注册与Worker透传；检索维度约束跟随向量空间；私有空间目录权限 |
 | `0017_image_imports`（用户库已执行） | 3张图片导入/有序任务/不可变识别批次表，vision配置用途与默认、受控图片/转录段、自动发布来源标记、Worker领取/完成/发布/清理窄函数 |
 | `0018_interview_agent`（用户库已执行） | 24张面试会话/候选/来源/计划/问答/草稿/命令/run/invocation/证据/评价/报告/事件/工具/检查点与pending writes表，ENABLE/FORCE RLS，API模式授权，窄Worker执行与租约恢复 |
+| `0019_learning_reviews`（用户库已执行） | 4张review_tasks/review_attempts/learning_commands/learning_interview_links表；复用学习状态/笔记/事件表；事件序列与学习revision、RLS/窄写函数、归并及面试删除来源解除 |
+| `0020_learning_guards`（用户库已执行） | 空值及来源ID守卫、本地上午排期、完成状态/版本关系约束、整批幂等回执；不新增表 |
+| `0021_study_assistant`（用户库已执行） | 七张study线程/消息/预览/证据/任务/引用/命令表，笔记来源关联、RLS/窄任务函数、失效及删除传播 |
 
 `agent_runtime` 仍为空私有Schema。LangGraph 1.2.12采用官方BaseCheckpointSaver契约的受限适配，业务表为app.interview_checkpoints与interview_checkpoint_writes，保存typed全snapshot和pending writes；没有伪造官方PostgresSaver内部表，也不向Worker授予Schema建表权。
 
-**这不是设计稿全部未来模块的一次性落地。** 面试和单次复盘已建表；长期画像、聊天、通用任务/outbox、完整删除治理与公开发布尚未落地。各模块专用任务不能当作通用工作流/计费平台。数据库测试通过不代表用户实机与远端模型已经验收。0018字段、关联和保留规则见SQL_Desgin.md第24.14节。
+**这不是设计稿全部未来模块的一次性落地。** 面试、单次复盘和基础学习复习已实现；长期画像、全站聊天、通用任务/outbox、完整删除治理与公开发布尚未落地。各模块专用任务不能当作通用工作流/计费平台。数据库测试通过不代表用户实机与远端模型已经验收。字段、关联和保留规则见SQL_Desgin.md第24.14—24.16节。
 
 ## 创建与迁移
 
@@ -94,7 +99,7 @@ try {
 
 ## 后续扩展与限制
 
-当前代码head为 `0012_answer_guards`（49张app表），启动与升级以 `README.md` 第10节为准。0010复用文档/版本/片段/检索结构并新增技术资料权限；0011增加3张答案任务/证据表及答案版本关联；0012增加精确题目来源外键和状态守卫。仅在隔离测试库验证，不代表用户5432库已经升级。
+当前代码和用户5432库head为 `0021_study_assistant`（93张app表），启动以 `README.md` 第16节及本机配置为准。0010—0012是历史4A增量，后续4B、兼容端点、图片、面试和7A学习均已前向升级；详细历史范围见顶部迁移表。
 
 技术参考资料更新保留旧引用版本；移除时通过依赖RLS阻止派生答案读取。答案任务事实在PostgreSQL，Redis仅短期唤醒。详细设计见 `../docs/iteration-4a-answers.md` 及 `../SQL_Desgin.md` 24.10节。
 
@@ -106,6 +111,22 @@ try {
 - 非法状态集合在库中约束，合法状态之间如何流转仍由服务事务实现；FK、唯一键不代替授权、模型调用幂等或外部计费控制。
 - 普通外键使用 PostgreSQL 默认 `NO ACTION`，不默认级联删除主业务记录；current-version FK 可延迟至事务末尾检查。
 - 禁用自动破坏性 downgrade，不执行 schema CASCADE 删除。回退需单独评审恢复或前向修复，不承诺可无损回滚已写入的业务数据。
-- 尚未进行生产规模性能、备份恢复、中文检索质量或多用户授权策略测试。
+- 已进行隔离SQL/RLS跨用户验证与0019前真实用户备份独立恢复核查；未进行生产规模性能、异机灾备恢复或真实向量检索质量验收。
 - Redis Python 客户端已安装并记录版本；本机 Redis 3.2.100 已用 RESP2 (`protocol=2`) 验证 `PING` 成功。Redis 服务的故障恢复、缓存越权、过期和队列重复投递测试尚未执行。Redis 3.2 不支持 RESP3 `HELLO`，连接配置必须显式使用 RESP2，后续升级 Redis 后再评估切换。
 - Redis 限流故障通过离线替身测试；真实故障恢复、缓存越权、过期和队列重复投递尚未验证。
+
+## 学习权限、升级与验证
+
+学习涉及七张表：已有user_question_states/learning_notes/study_events及四张新增表。API通过有效会话读RLS投影，写入只执行固定动作的窄函数，不获得任意表写入权限；Worker无新增学习表直接读写权。NOLOGIN执行者在函数内检查owner/空间、版本和可见性，PUBLIC没有写函数执行权。
+
+任务同用户同题待复习/暂停部分唯一，attempt活动部分唯一，parent_task唯一保证唯一后继；事件复合FK绑定同用户同题，完成状态/事件和答案版本归属有库约束。完成、事件和续排在同一事务，排期依赖服务器时间与用户时区，不依赖Redis时钟。
+
+助手已先备份完整解码再升级0018→0019→0020。0019事件序列回填导致workspace版本/更新时间更新，实际恢复0019前用户归档到隔离55445后核验82表业务内容不变；0019→0020核验86表原列摘要全一致。两个revision现已部署，禁止原地修改。备份前缀、SHA-256与恢复范围见 [学习实施](../docs/iteration-7-learning.md)；恢复真实数据的库只做私有核查，不跑测试夹具或模型。
+
+本轮203项后端测试在新建隔离库全部通过，随后29项定向回归及双连接学习竞态验证通过。测试不能指向用户业务5432库；真正的长期画像、通知、笔记正文修订历史与完整账号擦除仍需后续独立设计。
+
+## 选词学习助手权限与升级
+
+0021新增七表并给learning_notes增加source_study_message_id/source_mode。所有新表ENABLE/FORCE RLS、同owner复合FK；API只窄写，Worker只领取/开始/完成/发布/sweep，不直接读取消息或凭据。每线程一个活动任务，命令键和正式消息唯一，模型结果先持久化再发布。
+
+2026-10-04助手备份完整解码后升级0020→0021及重复验证，原86表原列内容不变，93表全部RLS、0未验证约束。备份前缀InterviewFlow-before-0021-20261004-155254，SHA及核查报告见[7B实现](../docs/iteration-7b-study-assistant.md)。0021已部署，不得原地改写。

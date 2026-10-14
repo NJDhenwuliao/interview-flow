@@ -15,18 +15,20 @@ from alembic.config import Config
 from cryptography.fernet import Fernet
 from sqlalchemy import create_engine, text
 
-from backend.app_config import Settings
-from backend.app_db import HEAD
-from backend.db_config import database_url
-from backend.extraction_schema import ExtractionCreate, ExtractionResult, ModelInput, ReviewInput
-from backend.library_schema import LibraryFilter
-from backend.model_gateway import KeyVault, ModelGateway
-from backend.schemas import RegisterInput, SourceCreate, SourceUpdate
-from backend.services.auth import AuthService
-from backend.services.extractions import ExtractionService
-from backend.services.library import LibraryService
-from backend.services.models import ModelService
-from backend.services.sources import SourceService
+from backend.core.config import Settings
+from backend.infrastructure.database.session import HEAD
+from backend.infrastructure.database.migration_config import database_url
+from backend.modules.extraction.schemas import ExtractionCreate, ExtractionResult, ReviewInput
+from backend.modules.model_configs.schemas import ModelInput
+from backend.modules.library.schemas import LibraryFilter
+from backend.infrastructure.models.chat_gateway import KeyVault, ModelGateway
+from backend.modules.auth.schemas import RegisterInput
+from backend.modules.sources.schemas import SourceCreate, SourceUpdate
+from backend.modules.auth.service import AuthService
+from backend.modules.extraction.service import ExtractionService
+from backend.modules.library.service import LibraryService
+from backend.modules.model_configs.service import ModelService
+from backend.modules.sources.service import SourceService
 from backend.tests.test_extraction import RESULT, SOURCE
 from backend.tests.test_private_workspace import RollbackDatabase
 
@@ -62,7 +64,7 @@ def main():
                          {"id": jid, "lease": claim["lease_token"], "result": json.dumps(RESULT)})
                 job = jobs.detail(token, jid)
                 # Reproduce pre-0008 publication; only the newly added classification step is omitted.
-                with patch("backend.services.publication.initial_classification"):
+                with patch("backend.modules.library.publication.initial_classification"):
                     jobs.review(token, jid, ReviewInput(row_version=job["row_version"], action="approve",
                                                        result=ExtractionResult.model_validate(RESULT)))
                 if state == "stale":

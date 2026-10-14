@@ -6,7 +6,7 @@ prompt tuning; human review is required before reporting model quality metrics.
 import hashlib
 import json
 
-from ..extraction_schema import ExtractionResult, validate_evidence
+from backend.modules.extraction.schemas import ExtractionResult, validate_evidence
 
 DATASET_VERSION = "synthetic-extraction-draft-v1"
 

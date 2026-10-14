@@ -61,11 +61,11 @@ onBeforeUnmount(() => { alive = false; form.api_key = ''; models.value = [] })
     <form class="vision-card" @submit.prevent="save"><h2>{{ editing ? '编辑图片识别配置' : '添加图片识别配置' }}</h2>
       <fieldset :disabled="busy">
         <label class="field"><span>配置名称</span><input v-model="form.name" required maxlength="80" placeholder="我的截图识别模型" /></label>
-        <label class="field"><span>API 基础 URL（公网 HTTPS）</span><input v-model="form.base_url" type="url" required maxlength="512" placeholder="https://api.example.com/v1" /></label>
+        <label class="field"><span>API 基础 URL（公网 HTTPS）</span><input v-model="form.base_url" type="url" required maxlength="512" placeholder="https://api.example.com/v1" /><small class="muted">填写基础地址，例如 https://api.siliconflow.cn/v1；不要包含 /chat/completions，系统会自动追加。</small></label>
         <label class="field"><span>视觉模型名称</span><input v-model="form.model" required maxlength="200" placeholder="支持图片的模型 ID" /></label>
         <label class="field"><span>API Key {{ editing ? '（留空保留）' : '' }}</span><input v-model="form.api_key" type="password" autocomplete="new-password" :required="!editing" minlength="8" maxlength="512" /></label>
         <label class="check-label"><input v-model="form.json_mode" type="checkbox" />供应商支持 JSON 输出参数</label>
-        <small class="muted">取消后仅通过提示词要求 JSON，仍执行相同结构校验；不会自动重试。</small>
+        <small class="muted">取消后仅通过提示词要求 JSON，仍执行相同结构校验；不会自动重试。模型需要返回包含 text（文字）、warnings（文字数组）和 schema_version（1）的 JSON 对象。连接测试通过不代表正式转录格式已通过校验。</small>
         <label class="check-label"><input v-model="form.is_default" type="checkbox" />默认图片识别配置</label>
         <label v-if="editing" class="check-label"><input v-model="form.enabled" type="checkbox" />启用</label>
         <div class="form-actions"><button v-if="editing" type="button" class="button secondary" @click="reset">取消编辑</button><button class="button primary">保存配置</button></div>

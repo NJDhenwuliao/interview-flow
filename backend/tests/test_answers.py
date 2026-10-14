@@ -2,9 +2,9 @@ import unittest
 from uuid import uuid4
 from unittest.mock import Mock
 
-from backend.answer_schema import AnswerResult, AnswerRevision, validate_citations
-from backend.reference_schema import ReferenceInput, PreviewInput
-from backend.reference_chunking import split_reference, tokens
+from backend.modules.answers.schemas import AnswerResult, AnswerRevision, validate_citations
+from backend.modules.references.schemas import ReferenceInput, PreviewInput
+from backend.modules.references.chunking import split_reference, tokens
 
 
 ANSWER = {"coverage": "complete", "limitations": "", "sections": [
@@ -77,7 +77,7 @@ class AnswerContractTests(unittest.TestCase):
             AnswerResult.model_validate({**ANSWER, "sections": [{**ANSWER["sections"][0], "title": "  "}]})
 
     def test_answer_worker_retains_usage_on_invalid_result(self):
-        from backend.answer_worker import process_one
+        from backend.workers.answers import process_one
         connection = Mock()
         engine = Mock()
         engine.begin.return_value.__enter__ = Mock(return_value=connection)
@@ -97,7 +97,7 @@ class AnswerHttpTests(unittest.TestCase):
     def setUp(self):
         from fastapi.testclient import TestClient
         from backend.main import create_app
-        from backend.app_config import Settings
+        from backend.core.config import Settings
         self.app = create_app(Settings(db_password="offline test password"), database=Mock(), limiter=Mock())
         self.client = TestClient(self.app)
         self.client.__enter__()

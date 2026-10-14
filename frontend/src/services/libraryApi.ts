@@ -3,7 +3,7 @@ import type { ExtractedQuestion, Page } from './extractionApi'
 
 export interface Term { id: string; kind: 'company' | 'role'; name: string }
 export interface LibraryQuestion {
-  id: string; row_version: number; version_no: number; title: string
+  id: string; question_version_id: string; row_version: number; version_no: number; title: string
   question_kind: ExtractedQuestion['kind']; topic_labels: string[]; created_at: string
   source_count?: number; matched_source_count?: number
 }
@@ -51,4 +51,5 @@ export const libraryApi = {
     request<LibraryQuestion>(`${path(id)}/classifications`, { method: 'POST', body, key }),
   merge: (id: string, body: unknown, key: string) =>
     request<LibraryQuestion>(`${path(id)}/merge`, { method: 'POST', body, key }),
+  mergeLearning: (id: string, source: string) => request<{learning_revision:number;answer_note_count:number;note_count:number;active_reviews:number;source_row_version:number;target_row_version:number}>(`${path(id)}/merge-learning-preview?source_question_id=${source}`),
 }

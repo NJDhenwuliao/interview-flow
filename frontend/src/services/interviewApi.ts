@@ -11,7 +11,7 @@ export interface InterviewTarget {
   required_experience_months: number | null; candidate_experience_months: number | null
   description: string; salary_context: string; topics: string[]
 }
-export interface InterviewScope { filters: Record<string, string | boolean>; question_id: string | null; include_automatic: boolean; include_demo: boolean }
+export interface InterviewScope { filters: Record<string, string | boolean>; question_id: string | null; question_ids?: string[]; include_automatic: boolean; include_demo: boolean }
 export interface InterviewSettings {
   target: InterviewTarget; scope: InterviewScope; mode: 'training' | 'simulation'
   question_limit: number; followup_limit: number; minutes: number; reference_ids: string[]

@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from pydantic import ValidationError
 
-from backend.interview_schema import EvaluationResult, validate_evaluation
+from backend.modules.interviews.schemas import EvaluationResult, validate_evaluation
 from backend.tests import test_api as http_fixture
 
 

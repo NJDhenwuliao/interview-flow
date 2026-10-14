@@ -1,7 +1,7 @@
 from alembic import context
 from sqlalchemy import create_engine, pool
 
-from db_config import database_url
+from backend.infrastructure.database.migration_config import database_url
 
 
 if context.is_offline_mode():

@@ -8,12 +8,13 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from redis.exceptions import ConnectionError as RedisConnectionError
 
-from backend.app_config import Settings
-from backend.errors import ApiError
+from backend.core.config import Settings
+from backend.core.errors import ApiError
 from backend.main import create_app
-from backend.redis_client import RateLimiter
-from backend.schemas import RegisterInput, SourceCreate
-from backend.security import hash_password, new_token, token_hash, valid_token, verify_password
+from backend.infrastructure.redis.rate_limiter import RateLimiter
+from backend.modules.auth.schemas import RegisterInput
+from backend.modules.sources.schemas import SourceCreate
+from backend.core.security import hash_password, new_token, token_hash, valid_token, verify_password
 
 
 HEADERS = {"Origin": "http://localhost:5173", "X-InterviewFlow-Request": "1"}
@@ -102,6 +103,34 @@ class HttpTests(TestCase):
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.json()["redis"], "error")
         self.assertEqual(self.client.get("/health/live").status_code, 200)
+
+    def test_learning_inputs_filter_validation_and_key_are_bounded(self):
+        self.auth.me.return_value = {"id": "user"}
+        service = Mock()
+        service.overview.return_value = {"due": 0}
+        service.reviews.return_value = {"items": []}
+        service.questions.return_value = {"items": []}
+        service.notes.return_value = {"items": []}
+        self.app.state.learning = service
+        self.assertEqual(self.client.get("/api/v1/learning/overview?search=%00").status_code, 422)
+        self.assertEqual(self.client.get("/api/v1/learning/overview?company_id=bad").status_code, 422)
+        self.assertEqual(self.client.get("/api/v1/learning/overview").status_code, 200)
+        for path in ("/reviews?view=due&search=hello","/questions?tab=favorites",
+                     "/notes?question_id=00000000-0000-0000-0000-000000000001"):
+            self.assertEqual(self.client.get("/api/v1/learning"+path).status_code,200,path)
+        response = self.client.post("/api/v1/learning/reviews", headers=HEADERS, json={
+            "question_id":"00000000-0000-0000-0000-000000000001",
+            "question_version_id":"00000000-0000-0000-0000-000000000002",
+        })
+        self.assertEqual(response.status_code, 422)  # durable key required
+        service.write.assert_not_called()
+        response = self.client.post("/api/v1/learning/reviews", headers=HEADERS | {
+            "Idempotency-Key":"00000000-0000-0000-0000-000000000003",
+        }, json={"question_id":"00000000-0000-0000-0000-000000000001",
+                 "question_version_id":"00000000-0000-0000-0000-000000000002",
+                 "owner_user_id":"untrusted"})
+        self.assertEqual(response.status_code, 422)
+        service.write.assert_not_called()
 
     def test_csrf_checks(self):
         for headers in ({}, HEADERS | {"Origin": "https://evil.test"},

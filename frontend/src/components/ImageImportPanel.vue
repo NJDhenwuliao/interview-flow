@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { extractionApi, type ModelConfig } from '@/services/extractionApi'
-import { imageApi, imageStatus, imageUrl, type ImageImport } from '@/services/imageApi'
+import { imageApi, imageErrorMessage, imageStatus, imageUrl, type ImageImport } from '@/services/imageApi'
 import { useModelConfigUpdates, useModelSettings } from '@/composables/useModelSettings'
 import { ApiError, request } from '@/services/liveApi'
 const emit = defineEmits<{ saved: [] }>()
@@ -19,8 +19,10 @@ const more = ref(false)
 const busy = ref(false)
 const error = ref('')
 const notice = ref('')
+const actionFeedback = ref<{ id: string; error: string; notice: string } | null>(null)
 const loading = ref(false)
 const dirty = computed(() => files.value.length > 0 || !!form.title || !!form.supplemental_text)
+const hasTranscript = computed(() => selected.value?.items?.some(item => !!item.text_content?.trim()) ?? false)
 defineExpose({ busy, dirty })
 let alive = true
 let polling = false
@@ -129,13 +131,20 @@ async function action(j: ImageImport, kind: 'retry' | 'cancel' | 'remove' | 'pub
     remove: '移除此导入任务及其本地图片？', publish: '使用已保存的整理结果重新尝试入库，不会再次调用模型。继续吗？' }
   if (busy.value || !confirm(descriptions[kind])) return
   busy.value = true
+  actionFeedback.value = { id: j.id, error: '', notice: '' }
   try {
     if (kind === 'retry') await imageApi.retry(j)
     else if (kind === 'publish') await request(`/image-imports/${j.id}/publish`, { method: 'POST', body: { row_version: j.row_version } })
     else await imageApi.cancel(j, kind === 'remove')
+    if (!alive) return
+    if (kind === 'retry') actionFeedback.value = { id: j.id, error: '',
+      notice: '重试请求已受理，正在等待抽取 Worker。领取后尝试次数才会增加；当前显示的旧结果不代表本次重试失败。' }
     if (kind === 'remove') { selected.value = null; selectionGeneration++ }
     await refresh()
-  } catch (e) { report(e) } finally { if (alive) busy.value = false }
+  } catch (e) {
+    if (alive) actionFeedback.value = { id: j.id, notice: '', error:
+      e instanceof ApiError ? `${e.message}（${e.code}）` : e instanceof Error ? e.message : '操作结果尚未确认，请刷新任务状态，避免重复提交。' }
+  } finally { if (alive) busy.value = false }
 }
 function beforeUnload(e: BeforeUnloadEvent) { if (dirty.value || busy.value) { e.preventDefault(); e.returnValue = '' } }
 onMounted(() => {
@@ -187,7 +196,12 @@ onBeforeUnmount(() => {
     </div>
     <p v-if="loading" role="status">正在读取识别内容…</p>
     <article v-if="selected" class="recognition-detail"><h3>{{ selected.title }}</h3><span class="tag">{{ imageStatus(selected) }}</span>
-      <p v-if="selected.error_code" class="error-text">{{ selected.error_code }} · 识别内容保留在下方，可核对原图。</p>
+      <p v-if="actionFeedback?.id === selected.id && actionFeedback.error" class="error-text" role="alert">{{ actionFeedback.error }}</p>
+      <p v-if="actionFeedback?.id === selected.id && actionFeedback.notice && ['queued', 'recognizing'].includes(selected.status)" role="status">{{ actionFeedback.notice }}</p>
+      <p v-if="selected.error_code" class="error-text" role="alert">{{ imageErrorMessage(selected.error_code) }} <small>（{{ selected.error_code }}）</small></p>
+      <p v-if="selected.error_code" class="muted">{{ hasTranscript ? '已保存的可用转录保留在下方，失败图片不会覆盖成功图片。' : '当前没有通过校验的可用转录，原图仍可在下方查看。' }}</p>
+      <p v-if="selected.status === 'failed' && !selected.document_id" class="muted">重启服务或刷新页面不会重新识别此失败记录。主动重试需模型配置版本保持不变；修改过配置后，请重新导入并确认外发。</p>
+      <button v-if="selected.error_code?.startsWith('RECOGNITION_INVALID')" type="button" class="button secondary" @click="showSettings">检查图片识别配置</button>
       <p v-for="(w, i) in selected.warnings" :key="i" class="warning">{{ w }}</p>
       <div class="form-actions">
         <RouterLink v-if="selected.document_id" class="button secondary" :to="{ path: '/materials', query: { source: selected.document_id } }">查看 / 修正转录</RouterLink>
@@ -200,7 +214,7 @@ onBeforeUnmount(() => {
       </div>
       <div v-for="item in selected.items" :key="item.id" class="transcript">
         <a :href="imageUrl(item.asset_id)" target="_blank" rel="noopener"><img :src="imageUrl(item.asset_id)" :alt="`原图${item.ordinal + 1}`" /></a>
-        <div><h4>图片{{ item.ordinal + 1 }} · {{ item.status }} · 尝试{{ item.attempt }}</h4><p v-if="item.error_code" class="error-text">{{ item.error_code }}</p><p v-for="(w, i) in item.warnings || []" :key="i" class="warning">{{ w }}</p><pre>{{ item.text_content || '尚无可用转录' }}</pre></div>
+        <div><h4>图片{{ item.ordinal + 1 }} · {{ item.status }} · 尝试{{ item.attempt }}</h4><p v-if="item.error_code" class="error-text">{{ imageErrorMessage(item.error_code) }} <small>（{{ item.error_code }}）</small></p><p v-for="(w, i) in item.warnings || []" :key="i" class="warning">{{ w }}</p><pre>{{ item.text_content || '尚无可用转录' }}</pre></div>
       </div>
     </article>
   </section>

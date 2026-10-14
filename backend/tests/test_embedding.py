@@ -7,12 +7,12 @@ from cryptography.fernet import Fernet
 import httpx
 from pydantic import ValidationError
 
-from backend.embedding_gateway import EmbeddingGateway, SILICONFLOW
-from backend.embedding_schema import EmbeddingConfigInput
-from backend.errors import ApiError
-from backend.model_gateway import KeyVault
-from backend.retrieval_schema import RetrievalPreviewCreate, FixedAnswerCreate
-from backend.services.retrieval import rank_candidates
+from backend.infrastructure.models.embedding_gateway import EmbeddingGateway, SILICONFLOW
+from backend.modules.model_configs.embedding_schemas import EmbeddingConfigInput
+from backend.core.errors import ApiError
+from backend.infrastructure.models.chat_gateway import KeyVault
+from backend.modules.retrieval.schemas import RetrievalPreviewCreate, FixedAnswerCreate
+from backend.modules.retrieval.service import rank_candidates
 from uuid import uuid4
 
 
@@ -102,7 +102,7 @@ class EmbeddingTests(unittest.TestCase):
         self.assertEqual(len(rank_candidates({"keyword": [rows[0], duplicate]}, "keyword")), 1)
 
     def test_worker_prioritizes_preview_and_keyword_never_calls_provider(self):
-        from backend.retrieval_worker import process_one
+        from backend.workers.retrieval import process_one
         connection, engine, gateway = Mock(), Mock(), Mock()
         engine.begin.return_value.__enter__ = Mock(return_value=connection)
         engine.begin.return_value.__exit__ = Mock(return_value=False)
@@ -115,7 +115,7 @@ class EmbeddingTests(unittest.TestCase):
         self.assertNotIn("claim_embedding", str(connection.scalar.call_args_list))
 
     def test_worker_does_not_retry_failed_paid_batch(self):
-        from backend.retrieval_worker import process_one
+        from backend.workers.retrieval import process_one
         connection, engine, gateway = Mock(), Mock(), Mock()
         engine.begin.return_value.__enter__ = Mock(return_value=connection)
         engine.begin.return_value.__exit__ = Mock(return_value=False)

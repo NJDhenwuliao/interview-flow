@@ -24,9 +24,10 @@ const router = createRouter({
     },
     {
       path: '/learning',
-      component: isMock ? () => import('@/views/LearningView.vue') : () => import('@/views/FeaturePendingView.vue'),
-      meta: { title: '学习记录' },
+      component: isMock ? () => import('@/views/LearningView.vue') : () => import('@/views/LiveLearningView.vue'),
+      meta: { title: '学习中心' },
     },
+    { path: '/learning/reviews/:attemptId', component: isMock ? () => import('@/views/LearningView.vue') : () => import('@/views/LiveReviewView.vue'), meta: { title: '回忆与复习' } },
     {
       path: '/materials',
       component: isMock ? () => import('@/views/MaterialsView.vue') : () => import('@/views/LiveMaterialsView.vue'),

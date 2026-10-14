@@ -8,17 +8,19 @@ import { libraryApi, parseLibraryQuery, libraryQuery, employments, recruitments,
 import { retrievalApi, type EmbeddingConfig } from '@/services/retrievalApi'
 import { useModelConfigUpdates, useModelSettings } from '@/composables/useModelSettings'
 const route = useRoute(), router = useRouter(), settingsDialog = useModelSettings()
+const selectedQuestions = typeof route.query.question_ids === 'string' ? route.query.question_ids.split(',') : []
 const models = ref<ModelConfig[]>([]), embeddings = ref<EmbeddingConfig[]>([]), refs = ref<ReferenceSummary[]>([]), terms = ref<Term[]>([])
 const selectedRefs = ref<string[]>([]), model = ref(''), embedding = ref(''), strategy = ref<'keyword' | 'hybrid'>('keyword')
 const filters = reactive(parseLibraryQuery(route.query).filters)
 const form = reactive({ role: '', company: '', employment: 'unknown', recruitment: 'unknown', required: null as number | null,
   experience: null as number | null, description: '', salary: '', topics: '', mode: 'simulation' as 'simulation' | 'training',
-  count: typeof route.query.question_id === 'string' ? 1 : 6, followups: 2, minutes: 30, automatic: false, demo: false, fallback: false })
+  count: typeof route.query.question_id === 'string' ? 1 : selectedQuestions.length || 6, followups: 2, minutes: 30, automatic: false, demo: false, fallback: false })
 const busy = ref(false), error = ref(''), preview = ref<ScopePreview | null>(null), edited = ref(false), refsMore = ref(false)
 let active = true, generation = 0, refPage = 1, retry: { signature: string; key: string } | null = null
 const scope = computed(() => ({
   filters: Object.fromEntries(Object.entries(libraryQuery(filters)).filter(([k]) => k !== 'page').map(([k, v]) => [k, k === 'demo' ? v === 'true' : v])),
   question_id: typeof route.query.question_id === 'string' ? route.query.question_id : null,
+  ...(selectedQuestions.length ? { question_ids: selectedQuestions } : {}),
   include_automatic: form.automatic, include_demo: form.demo,
 }))
 const previewBody = computed(() => ({ scope: scope.value, reference_ids: selectedRefs.value, strategy: strategy.value,
@@ -85,6 +87,7 @@ async function create() {
         </section>
         <section class="panel"><div class="panel-heading"><span class="step">02</span><div><h2>本次题库范围</h2><p>同一条面经来源须同时满足筛选条件。默认真实被问、人工核对、非演示材料。</p></div></div>
           <p v-if="scope.question_id" class="notice">从指定题目开始单题练习，可在来源策略中显式纳入自动整理或演示材料。</p>
+          <p v-if="selectedQuestions.length" class="notice">严格限定在所选 {{selectedQuestions.length}} 道题内。来源许可仍需满足，可减少主问题数，不会扩大到全题库。</p>
           <div v-else class="grid"><label class="field"><span>严格限定公司</span><select v-model="filters.company_id"><option value="">全部公司</option><option v-for="t in terms.filter(t => t.kind === 'company')" :key="t.id" :value="t.id">{{ t.name }}</option></select></label><label class="field"><span>岗位分类</span><select v-model="filters.role_id"><option value="">全部岗位</option><option v-for="t in terms.filter(t => t.kind === 'role')" :key="t.id" :value="t.id">{{ t.name }}</option></select></label><label class="field"><span>知识点（完整标签）</span><input v-model="filters.topic" maxlength="60" /></label><label class="field"><span>题型</span><select v-model="filters.kind"><option value="">全部</option><option v-for="(label, key) in kinds" :key="key" :value="key">{{ label }}</option></select></label></div>
           <div class="checks"><label><input v-model="form.automatic" type="checkbox" /> 纳入 AI 自动整理、未经人工核对的来源</label><label><input v-model="form.demo" type="checkbox" /> 纳入演示材料</label></div>
         </section>

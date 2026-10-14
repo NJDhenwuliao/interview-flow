@@ -8,12 +8,12 @@ from cryptography.fernet import Fernet
 import httpx
 from pydantic import ValidationError
 
-from backend.embedding_gateway import EmbeddingGateway
-from backend.embedding_schema import EmbeddingConfigInput
-from backend.errors import ApiError
-from backend.extraction_schema import ModelInput
-from backend.model_gateway import KeyVault, ModelGateway
-from backend.openai_compatible import endpoint, pinned_request, validate_base_url
+from backend.infrastructure.models.embedding_gateway import EmbeddingGateway
+from backend.modules.model_configs.embedding_schemas import EmbeddingConfigInput
+from backend.core.errors import ApiError
+from backend.modules.model_configs.schemas import ModelInput
+from backend.infrastructure.models.chat_gateway import KeyVault, ModelGateway
+from backend.infrastructure.models.openai_compatible import endpoint, pinned_request, validate_base_url
 
 
 class OpenAICompatibleTests(unittest.TestCase):
@@ -73,14 +73,14 @@ class OpenAICompatibleTests(unittest.TestCase):
             return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, 443))]
         target = endpoint("https://api.example.com/v1", "chat/completions")
         for ip in ("127.0.0.1", "10.1.1.2", "169.254.169.254", "192.168.0.1", "0.0.0.0"):
-            with patch("backend.openai_compatible.socket.getaddrinfo", return_value=address(ip)):
+            with patch("backend.infrastructure.models.openai_compatible.socket.getaddrinfo", return_value=address(ip)):
                 with self.subTest(ip=ip), self.assertRaises(ApiError):
                     pinned_request(target)
-        with patch("backend.openai_compatible.socket.getaddrinfo",
+        with patch("backend.infrastructure.models.openai_compatible.socket.getaddrinfo",
                    return_value=address("8.8.8.8") + address("10.1.1.2")):
             with self.assertRaises(ApiError):
                 pinned_request(target)
-        with patch("backend.openai_compatible.socket.getaddrinfo", return_value=address("8.8.8.8")) as resolver:
+        with patch("backend.infrastructure.models.openai_compatible.socket.getaddrinfo", return_value=address("8.8.8.8")) as resolver:
             pinned, headers, extensions = pinned_request(target)
         self.assertEqual(pinned, "https://8.8.8.8/v1/chat/completions")
         self.assertEqual(headers["Host"], "api.example.com")

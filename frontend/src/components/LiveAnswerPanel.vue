@@ -8,8 +8,11 @@ import { ApiError } from '@/services/liveApi'
 import RetrievalPreviewPanel from './RetrievalPreviewPanel.vue'
 import type { RetrievalPreview } from '@/services/retrievalApi'
 import { useModelConfigUpdates, useModelSettings } from '@/composables/useModelSettings'
+import StudySelectableText from './study/StudySelectableText.vue'
+import type { StudySelection } from '@/composables/useTextSelection'
 const openModelSettings = useModelSettings()
-const props = defineProps<{ questionId: string; questionVersion?: number }>()
+const props = defineProps<{ questionId: string; questionVersion?: number; questionVersionId?: string; assistantOpen?: boolean }>()
+const emit = defineEmits<{ ask: [selection: StudySelection] }>()
 const summaries = ref<AnswerSummary[]>([]), answerPage = ref(1), answerMore = ref(false)
 const answer = ref<Answer | null>(null), selectedEvidence = ref<Evidence | null>(null)
 const expanded = ref(false), configuring = ref(false), editing = ref(false)
@@ -283,9 +286,14 @@ function cite(label: string) { selectedEvidence.value = answer.value?.evidence.f
             <button type="button" class="button secondary" :disabled="busy" @click="reloadRevisionBase">保留草稿并读取最新状态</button></div>
           </fieldset>
         </form>
-        <div v-else class="answer-reading" :class="{ 'with-evidence': selectedEvidence }">
+        <div v-else class="answer-reading" :class="{ 'with-evidence': selectedEvidence && !assistantOpen }">
           <div><section v-for="section in answer.sections" :key="section.id" class="answer-section"><h3>{{ section.title }}</h3>
-              <pre :class="{ code: section.kind === 'code' }">{{ section.body }}</pre>
+              <StudySelectableText v-if="questionVersionId && !answer.stale && !answer.references_updated" :text="section.body" :code="section.kind === 'code'"
+                :anchor="{ question_id: questionId, question_version_id: questionVersionId, anchor_kind: 'answer_section', answer_version_id: answer.id, answer_section_id: section.id }"
+                @ask="emit('ask', $event)" />
+              <pre v-else :class="{ code: section.kind === 'code' }">{{ section.body }}</pre>
+              <button v-if="questionVersionId && !answer.stale && !answer.references_updated" class="section-ask"
+                @click="emit('ask', { anchor: { question_id: questionId, question_version_id: questionVersionId, anchor_kind: 'answer_section_whole', answer_version_id: answer.id, answer_section_id: section.id }, text: section.body, intent: 'custom' })">问AI · 这段解释</button>
               <button v-for="citation in section.citations" :key="citation.label" class="citation" @click="cite(citation.label)">[{{ citation.label }}] 查看依据 · 待核对</button>
             </section>
             <p v-if="answer.limitations" class="limitations">{{ answer.limitations }}</p>
@@ -319,6 +327,7 @@ input,select,textarea { padding:10px; width:100%; border:1px solid #d8deea; bord
 pre { white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.8; font-family:inherit; }
 .code { font-family:monospace; background:#f5f7fb; padding:14px; border-radius:8px; }
 .answer-section { padding-bottom:18px; border-bottom:1px solid #edf0f5; margin-bottom:18px; }
+.section-ask{background:transparent;border:0;color:var(--primary);font-size:12px;padding:8px 0;margin-right:12px}
 .citation { border:0; color:#4459c9; background:#eef1ff; padding:5px 8px; border-radius:6px; margin:4px; cursor:pointer; }
 .evidence-panel { background:#f6f8fc; border:1px solid #dfe5ee; padding:18px; border-radius:12px; align-self:start; overflow-wrap:anywhere; }
 .revision-form { display:grid; gap:18px; }.limitations { padding:14px; background:#fff7e6; border-radius:8px; }

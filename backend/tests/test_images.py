@@ -11,12 +11,12 @@ from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 import httpx
 from pydantic import ValidationError
-from backend.app_config import Settings
-from backend.errors import ApiError
-from backend.image_schema import ImageImportCreate
-from backend.image_storage import LocalImageStorage
+from backend.core.config import Settings
+from backend.core.errors import ApiError
+from backend.modules.image_imports.schemas import ImageImportCreate
+from backend.infrastructure.storage.images import LocalImageStorage
 from backend.main import create_app
-from backend.model_gateway import KeyVault, ModelGateway
+from backend.infrastructure.models.chat_gateway import KeyVault, ModelGateway
 
 
 def sample_image(width=40, height=80):
@@ -72,6 +72,74 @@ class ImageTests(unittest.TestCase):
             "choices": [{"finish_reason": "stop", "message": {"content": '{"text":"x","unexpected":true}'}}]})))
         with self.assertRaises(ApiError):
             bad.transcribe(cfg, [])
+
+    def test_transcription_accepts_only_a_complete_json_object_or_code_block(self):
+        vault = KeyVault(Fernet.generate_key().decode())
+        cfg = {"provider": "openai_compatible", "base_url": "https://api.example.com/v1",
+               "model": "vision-test", "key_ciphertext": vault.encrypt("offline-test-key"), "json_mode": False}
+        body = json.dumps({"schema_version": 1, "text": "1. HashMap 底层原理\n2. JVM 垃圾回收", "warnings": []},
+                          ensure_ascii=False)
+        for content in (body, f"```json\n{body}\n```", f"```\n{body}\n```",
+                        f" \n```JSON \r\n{body}\r\n```\n "):
+            with self.subTest(content=content):
+                handler = Mock(return_value=httpx.Response(200, json={"choices": [
+                    {"finish_reason": "stop", "message": {"content": content}}], "usage": {"total_tokens": 19}}))
+                result, usage = ModelGateway(vault, httpx.MockTransport(handler)).transcribe(cfg, [])
+                self.assertEqual(result.text, "1. HashMap 底层原理\n2. JVM 垃圾回收")
+                self.assertEqual(result.warnings, [])
+                self.assertEqual(usage["total_tokens"], 19)
+                self.assertEqual(handler.call_count, 1)
+
+    def test_invalid_transcription_has_safe_diagnostics_usage_and_no_retry(self):
+        vault = KeyVault(Fernet.generate_key().decode())
+        cfg = {"provider": "openai_compatible", "base_url": "https://api.example.com/v1",
+               "model": "vision-test", "key_ciphertext": vault.encrypt("offline-test-key"), "json_mode": False}
+        private = "private-transcript-marker"
+        body = json.dumps({"text": private})
+        cases = [
+            (f"Here is the text:\n{body}", "RECOGNITION_INVALID_JSON"),
+            (f"```json\n{body}\n```\nExplanation", "RECOGNITION_INVALID_JSON"),
+            (f"```json\n{body}\n```\n```json\n{body}\n```", "RECOGNITION_INVALID_JSON"),
+            (f"{body}\n{body}", "RECOGNITION_INVALID_JSON"),
+            (f'{{"text":"{private}', "RECOGNITION_INVALID_JSON"),
+            (private, "RECOGNITION_INVALID_JSON"),
+            (json.dumps({"content": private}), "RECOGNITION_INVALID_FIELDS"),
+            (json.dumps({"text": private, "warnings": "none"}), "RECOGNITION_INVALID_FIELDS"),
+            (json.dumps({"text": private, "warnings": [{"message": private}]}), "RECOGNITION_INVALID_FIELDS"),
+            (json.dumps({"text": private, "extra": private}), "RECOGNITION_INVALID_FIELDS"),
+            (json.dumps({"text": private, "schema_version": 2}), "RECOGNITION_INVALID_FIELDS"),
+            (json.dumps({"text": [private]}), "RECOGNITION_INVALID_FIELDS"),
+            (json.dumps({"text": "x" * 20001}), "RECOGNITION_TEXT_TOO_LONG"),
+            (json.dumps({"text": " \n\t "}), "NO_RECOGNIZABLE_TEXT"),
+        ]
+        for content, code in cases:
+            with self.subTest(code=code, length=len(content)):
+                handler = Mock(return_value=httpx.Response(200, json={"choices": [
+                    {"finish_reason": "stop", "message": {"content": content}}], "usage": {"total_tokens": 23}}))
+                with self.assertRaises(ApiError) as raised:
+                    ModelGateway(vault, httpx.MockTransport(handler)).transcribe(cfg, [])
+                self.assertEqual(raised.exception.code, code)
+                self.assertNotIn(private, str(raised.exception))
+                self.assertEqual(raised.exception.usage["total_tokens"], 23)
+                self.assertEqual(handler.call_count, 1)
+
+    def test_worker_persists_safe_transcription_failure_and_usage(self):
+        from backend.workers.extraction import process_image
+        engine, connection, gateway, storage = Mock(), Mock(), Mock(), Mock()
+        engine.begin.return_value.__enter__ = Mock(return_value=connection)
+        engine.begin.return_value.__exit__ = Mock(return_value=False)
+        job = {"id": str(uuid4()), "lease_token": str(uuid4()), "display_key": "offline-image"}
+        connection.scalar.return_value = job
+        storage.tiles.return_value = []
+        failure = ApiError(502, "RECOGNITION_INVALID_FIELDS", "safe explanation")
+        failure.usage = {"total_tokens": 23}
+        gateway.transcribe.side_effect = failure
+        self.assertTrue(process_image(engine, gateway, storage))
+        params = connection.scalar.call_args.args[1]
+        self.assertEqual(params["error"], "RECOGNITION_INVALID_FIELDS")
+        self.assertIsNone(params["result"])
+        self.assertEqual(json.loads(params["usage"]), {"total_tokens": 23})
+        gateway.transcribe.assert_called_once_with(job, [])
 
     def test_multipart_only_on_exact_route_csrf_and_size(self):
         app = create_app(Settings(db_password="offline"), database=Mock(), limiter=Mock())

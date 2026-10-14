@@ -12,8 +12,8 @@ import json
 from pathlib import Path
 import sys
 
-from ..extraction_schema import ExtractionResult, validate_evidence
-from .corpus import build_corpus, dataset_hash, DATASET_VERSION
+from backend.modules.extraction.schemas import ExtractionResult, validate_evidence
+from backend.evaluation.corpus import build_corpus, dataset_hash, DATASET_VERSION
 
 
 def ratio(a, b):

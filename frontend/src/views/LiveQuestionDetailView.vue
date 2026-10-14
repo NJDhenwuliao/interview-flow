@@ -3,6 +3,10 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, RouterLink, useRoute } from 'vue-router'
 import { ApiError } from '@/services/liveApi'
 import LiveAnswerPanel from '@/components/LiveAnswerPanel.vue'
+import QuestionLearningPanel from '@/components/QuestionLearningPanel.vue'
+import StudyAssistantPanel from '@/components/study/StudyAssistantPanel.vue'
+import StudySelectableText from '@/components/study/StudySelectableText.vue'
+const assistant = ref<InstanceType<typeof StudyAssistantPanel> | null>(null)
 import { imageUrl } from '@/services/imageApi'
 import { employments, kinds, libraryApi, origins, recruitments, type Change, type LibraryQuestion, type QuestionDetail, type QuestionSource, type Term } from '@/services/libraryApi'
 const route = useRoute()
@@ -110,10 +114,15 @@ function preview(candidate: LibraryQuestion) {
   void run(async () => { candidatePreview.value = await libraryApi.detail(candidate.id) })
 }
 function merge() {
-  if (!candidatePreview.value || !detail.value || !confirm('确认两道题含义相同？保留当前题干、题型和知识点，将候选题的有效来源关联到当前题。原题退出列表；本轮没有一键撤销归并。')) return
-  const body = { row_version: detail.value.row_version, source_question_id: candidatePreview.value.id,
-    source_row_version: candidatePreview.value.row_version, reason: '人工对照来源后确认相同题干归并' }
+  if (!candidatePreview.value || !detail.value) return
+  const sourceId = candidatePreview.value.id
   void run(async () => {
+    const info = await libraryApi.mergeLearning(qid, sourceId)
+    if (!active || !confirm(`确认题干含义相同并归并？涉及 ${info.note_count} 条笔记、${info.active_reviews} 个活动复习任务。一般笔记移到当前题目；收藏合并，自评保留当前题目设置。`)) return
+    if (info.answer_note_count && !confirm(`${info.answer_note_count} 条答案关联笔记将因原题归并失效，正文会隐藏。可先取消归并并将笔记转为一般笔记。仍然继续？`)) return
+    const body = { row_version: info.target_row_version, source_question_id: sourceId,
+      source_row_version: info.source_row_version, reason: '人工对照来源后确认相同题干归并',
+      learning_revision: info.learning_revision, allow_unavailable_answer_notes: info.answer_note_count > 0 }
     await libraryApi.merge(qid, body, keyFor(['merge', body])); retry = null; candidatePreview.value = null
     await load(); notice.value = '归并完成。各条来源仍独立保留，不代表已去重面试场次。'
   })
@@ -134,13 +143,17 @@ onMounted(() => { window.addEventListener('beforeunload', unload); void run(load
 onBeforeUnmount(() => { active = false; window.removeEventListener('beforeunload', unload) })
 </script>
 <template>
-  <div class="page">
+  <div class="page reading-workspace" :class="{ 'assistant-open': assistant?.visible }">
     <RouterLink :to="{ path: '/explore', query: route.query }" class="back-link">← 返回筛选结果</RouterLink>
     <p v-if="error" role="alert" class="error-text">{{ error }}</p><p v-if="notice" role="status" class="notice">{{ notice }}</p>
     <button v-if="!detail" class="button secondary" :disabled="busy" @click="run(load)">{{ busy ? '读取中…' : '重新加载' }}</button>
     <template v-if="detail">
-      <div class="page-title"><div><div class="eyebrow">CANONICAL QUESTION · v{{ detail.version_no }}</div><h1>{{ detail.title }}</h1><div class="tag-row"><span class="tag green">{{ kinds[detail.question_kind] }}</span><span v-for="topic in detail.topic_labels" :key="topic" class="tag">{{ topic }}</span></div></div><div class="form-actions"><RouterLink :to="{ path: '/interviews/new', query: { question_id: qid } }" class="button primary">单题练习</RouterLink><button class="button secondary" :disabled="busy || dirty" @click="startEdit">修正标准题</button></div></div>
-      <p class="muted">这是用于学习的标准题。下面保留原始措辞与证据；技术参考答案在下方独立展示。</p>
+      <div class="page-title"><div><div class="eyebrow">QUESTION STUDY · v{{ detail.version_no }}</div><h1>题目学习</h1><div class="tag-row"><span class="tag green">{{ kinds[detail.question_kind] }}</span><span v-for="topic in detail.topic_labels" :key="topic" class="tag">{{ topic }}</span></div></div><div class="form-actions"><RouterLink :to="{ path: '/interviews/new', query: { question_id: qid } }" class="button primary">单题练习</RouterLink><button class="button secondary" @click="assistant?.openRecent()">最近讨论</button></div></div>
+      <section class="question-reading-card"><div class="question-reading-heading"><span class="eyebrow">先独立思考</span><button class="question-ask" :disabled="busy || dirty"
+        @click="assistant?.open({ anchor: { question_id: qid, question_version_id: detail.question_version_id, anchor_kind: 'question_whole' }, text: detail.title, intent: 'custom' })">✦ 问AI</button></div>
+        <StudySelectableText :text="detail.title" :anchor="{ question_id: qid, question_version_id: detail.question_version_id, anchor_kind: 'question_title' }" @ask="assistant?.open($event)" />
+        <p class="reading-hint">选中题干或参考答案中的词句，即可解释、举例或继续追问。</p>
+      </section>
       <button v-if="conflict" class="button secondary" :disabled="busy" @click="reloadPreserving">保留草稿并读取最新状态</button>
       <form v-if="editing" class="detail-panel" @submit.prevent="saveEdit">
         <h2>修正题目 · 追加版本</h2><fieldset :disabled="busy">
@@ -151,7 +164,10 @@ onBeforeUnmount(() => { active = false; window.removeEventListener('beforeunload
           <div class="form-actions"><button type="button" class="button secondary" @click="editing = false">取消</button><button class="button primary" :disabled="conflict">保存新版本</button></div>
         </fieldset>
       </form>
-      <LiveAnswerPanel :question-id="qid" :question-version="detail.version_no" />
+      <LiveAnswerPanel :question-id="qid" :question-version="detail.version_no" :question-version-id="detail.question_version_id" :assistant-open="assistant?.visible" @ask="assistant?.open($event)" />
+      <QuestionLearningPanel :question-id="qid" :question-version-id="detail.question_version_id" />
+      <details class="source-management" :open="dirty"><summary>来源与管理 <small>原始面经 · 分类 · 归并 · 历史</small></summary>
+      <button class="button secondary" :disabled="busy || dirty" @click="startEdit">修正标准题</button>
       <section><h2>有效来源与分类</h2><p class="muted text-small">公司、岗位初始来自审核标签；统一别名需人工选择同一分类。未知不等于正式或社招。</p>
         <article v-for="source in detail.sources" :key="source.occurrence_id" class="detail-panel">
           <div class="tag-row"><span class="tag">{{ origins[source.question_origin] }}</span><span class="tag">{{ source.is_demo ? '演示材料' : '非演示材料' }}</span></div>
@@ -186,11 +202,16 @@ onBeforeUnmount(() => { active = false; window.removeEventListener('beforeunload
         <details v-for="change in history" :key="change.id"><summary>{{ new Date(change.created_at).toLocaleString() }} · {{ changeNames[change.operation] }} · {{ change.reason }}</summary><h4>修改前</h4><pre>{{ JSON.stringify(change.before_snapshot, null, 2) }}</pre><h4>修改后</h4><pre>{{ JSON.stringify(change.after_snapshot, null, 2) }}</pre></details>
         <div class="form-actions"><button class="button secondary" :disabled="busy || historyPage <= 1" @click="nextHistory(historyPage-1)">上一页记录</button><button class="button secondary" :disabled="busy || !moreHistory" @click="nextHistory(historyPage+1)">下一页记录</button></div>
       </section>
+      </details>
     </template>
+    <StudyAssistantPanel ref="assistant" :question-id="qid" />
   </div>
 </template>
 <style scoped>
 .back-link { display: inline-block; margin-bottom: 24px; }.page-title h1 { overflow-wrap: anywhere; }.detail-panel { padding: 24px; background: white; border: 1px solid var(--line); border-radius: 12px; margin: 20px 0; }fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }.field { margin: 16px 0; }.two-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.reading-workspace{max-width:1200px;margin:auto}.question-reading-card{padding:28px 30px;background:#fff;border:1px solid #e0e8e3;border-radius:16px;margin-top:22px;font-size:20px;font-weight:600}.question-reading-heading{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px}.question-ask{border:1px solid #d1e4d9;background:#f2f8f4;color:#087f70;padding:8px 13px;border-radius:8px;font-size:13px}.reading-hint{font-size:12px;color:#6c8075;font-weight:400;margin-top:20px}.source-management{margin-top:28px;border-top:1px solid #e0e8e3;padding-top:12px}.source-management>summary{font-size:15px;font-weight:600}.source-management small{font-size:12px;color:#698075;margin-left:10px;font-weight:400}
+@media(min-width:1400px){.reading-workspace.assistant-open{margin-right:450px;max-width:900px}}
+@media(max-width:650px){.question-reading-card{padding:20px;font-size:18px}}
 blockquote { border-left: 3px solid var(--primary); background: var(--soft); padding: 18px; margin: 16px 0; white-space: pre-wrap; overflow-wrap: anywhere; }pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 13px; line-height: 1.8; }summary { cursor: pointer; padding: 12px 0; }.notice { color: var(--primary); }.add-term { display: flex; gap: 12px; flex-wrap: wrap; }.candidate-row { display: block; width: 100%; border: 1px solid var(--line); background: var(--soft); padding: 14px; text-align: left; border-radius: 8px; margin: 8px 0; }
 @media(max-width:650px) { .two-columns { grid-template-columns: 1fr; }.detail-panel { padding: 16px; } }
 </style>

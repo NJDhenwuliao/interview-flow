@@ -21,6 +21,6 @@ export default defineConfig({
     host: '127.0.0.1',
     port: 5173,
     strictPort: true,
-    proxy: { '/api': { target: 'http://127.0.0.1:8000', changeOrigin: true } },
+    proxy: { '/api': { target: process.env.INTERVIEWFLOW_API_PROXY_TARGET || 'http://127.0.0.1:8000', changeOrigin: true } },
   },
 })

@@ -8,13 +8,14 @@ import unittest
 
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
-from backend.errors import ApiError
-from backend.extraction_schema import ExtractionResult, ModelInput, ReviewInput
-from backend.image_schema import ImageImportCreate, ImageRetry
-from backend.image_storage import LocalImageStorage
-from backend.services.image_imports import ImageImportService
-from backend.services.sources import SourceService
-from backend.schemas import SourceUpdate
+from backend.core.errors import ApiError
+from backend.modules.extraction.schemas import ExtractionResult, ReviewInput
+from backend.modules.model_configs.schemas import ModelInput
+from backend.modules.image_imports.schemas import ImageImportCreate, ImageRetry
+from backend.infrastructure.storage.images import LocalImageStorage
+from backend.modules.image_imports.service import ImageImportService
+from backend.modules.sources.service import SourceService
+from backend.modules.sources.schemas import SourceUpdate
 from backend.tests.test_extraction import RESULT, SOURCE
 from backend.tests import test_extraction_database as fixture
 from backend.tests.test_images import sample_image
@@ -175,7 +176,7 @@ class ImageDatabaseTests(unittest.TestCase):
         self.assertEqual(self.jobs.questions(self.ta, 1, "")["items"], [])
 
     def test_config_revision_blocks_retry_and_expired_lease_is_unknown(self):
-        from backend.extraction_schema import ModelUpdate
+        from backend.modules.model_configs.schemas import ModelUpdate
         jid, _ = self.image_import()
         claim = self.worker("SELECT app.claim_image_recognition()")
         self.c.execute(text("UPDATE app.image_import_items SET lease_until=now()-interval '1 second' WHERE id=:id"),

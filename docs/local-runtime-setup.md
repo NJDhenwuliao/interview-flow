@@ -1,12 +1,19 @@
 # 本机实机测试：运行前配置
 
-更新：2026-10-02。本说明对应 `D:\code3\MJAI` 的当前代码与本机 PostgreSQL。**当前代码和本机用户数据库均为0018**，82张app表，无需重复升级。现有运行密码和MODEL_ENCRYPTION_KEY保持原值。本轮面试继续使用原API和三个Worker，复用答案Worker处理面试，不增加供应商环境变量。
+更新：2026-10-12。本说明对应 `D:\code3\MJAI` 的当前代码与本机 PostgreSQL。**当前代码要求0021，本机用户数据库最后已核验记录为0021**，93张app表，无需因目录重构重复升级。现有运行密码和MODEL_ENCRYPTION_KEY保持原值。学习功能无需模型调用，继续使用原API和三个Worker；面试与选词助手由答案Worker处理，不新增依赖、Worker或供应商环境变量。
+
+2026-10-12目录重构后，`backend.main:app` 和三个原Worker模块名继续兼容，原PyCharm配置可以直接重启使用。实现改为 `core/`、`infrastructure/`、`modules/`、`workers/` 和 `cli/`，详情见 [后端目录说明](backend-structure.md)。本轮未连接用户数据库，也未修改密码、主密钥或上传文件位置。
 
 ## 1. 本次已完成的数据库操作
 
 - 数据库：`127.0.0.1:5432 / InterviewFlow`，PostgreSQL 18.3。
-- 2026-10-02已先备份核验，再完成 `0017_image_imports` → `0018_interview_agent`，并重复upgrade验证。当前82张app表全部ENABLE/FORCE RLS，0个未验证约束；原58张表的原列行数/内容指纹完全一致。Worker可执行面试领取函数，但不能直接读取会话或凭据表；PUBLIC没有面试领取执行权。
-- 最新用户库备份：`.local-backups/InterviewFlow-before-0018-20261002-155604.dump`，SHA-256为 `e2f0ff8ec83b81157a3b7bf08325e5c5d2308a44541e8368b14b7638bdbb94b4`。同前缀 `-roles.sql.backup` 不含密码，`-audit-before.json` / `-audit-after.json` 记录逐表核查。归档目录与完整解码exit0；未做归档恢复演练。`interview_upgrade_check_v1-before-0018-*` 来自隔离合成库，不能当作用户库备份。
+- 2026-10-04先备份完整解码核验，再完成0020→0021_study_assistant及重复upgrade；原86表原列行数/内容摘要全部一致，93表ENABLE/FORCE RLS，0未验证约束。Worker只有学习任务函数权，无正文直接读权，PUBLIC无领取权。
+- 最新备份：`.local-backups/InterviewFlow-before-0021-20261004-155254.dump`，SHA-256 `c9b48d97727de9d14971ec1e5eb09fff27995ff65160f7ceb8bc248a8d0c60f2`；同前缀`.roles.sql`无密码、`.verified.json`存审计。此归档完整解码通过，未实际恢复；不更改运行密码或主密钥。
+- 2026-10-03已先备份核验，升级 `0018_interview_agent` → `0019_learning_reviews` → `0020_learning_guards` 并重复upgrade。当时86表全部ENABLE/FORCE RLS，0个未验证约束，学习写入仅固定窄函数，API/Worker运行角色不变。
+- 最新迁移前备份：`.local-backups/InterviewFlow-before-0020-20261003-154332.dump`，SHA-256为 `bb5ad819dcc6b657d2270b859097e29e0a1127788dc833f7ece9bc1d707d39b1`；同前缀 `-roles.sql.backup` 无密码，`-audit-before.json` / `-audit-after.json` 保存核查。归档目录/完整解码通过，0019→0020的全部86表原列摘要不变。
+- 0019迁移前真实备份：`.local-backups/InterviewFlow-before-0019-20261003-150126.dump`，SHA-256为 `824e9366a80efed352cade3ada8f9779a543719fee62f80c1bc9e9fc156d11ef`。0019序列回填触发workspace row_version+1/updated_at，严格摘要检查曾阻止后检查；已实际恢复该归档到独立55445库并验证恢复82表原摘要，再对照升级库业务内容全部不变，仅上述元数据变化。证明见同前缀 `-verified.json`。恢复库还完成前向0020/重复升级；没有运行夹具或模型。最新0020前归档仅完整解码，未另行恢复。
+- 2026-10-02已先备份核验，再完成 `0017_image_imports` → `0018_interview_agent`，并重复upgrade验证。当时82张app表全部ENABLE/FORCE RLS，0个未验证约束；原58张表的原列行数/内容指纹完全一致。Worker可执行面试领取函数，但不能直接读取会话或凭据表；PUBLIC没有面试领取执行权。
+- 历史0018前用户库备份：`.local-backups/InterviewFlow-before-0018-20261002-155604.dump`，SHA-256为 `e2f0ff8ec83b81157a3b7bf08325e5c5d2308a44541e8368b14b7638bdbb94b4`。同前缀 `-roles.sql.backup` 不含密码，`-audit-before.json` / `-audit-after.json` 记录逐表核查。归档目录与完整解码exit0，该历史归档未恢复。`interview_upgrade_check_v1-before-0018-*` 来自隔离合成库，不能当作用户库备份。
 - 2026-09-28从 `0006_private_workspace` 升级到 `0015_retrieval_guards`；2026-09-29再次备份并升级到 `0016_openai_compatible`。
 - 2026-10-01先备份核验再升级至 `0017_image_imports`；当时58张app表均开启ENABLE/FORCE RLS，没有未验证的约束。原有55张表按原列核查行数/内容摘要不变，重复upgrade成功。
 - 0017迁移前用户库备份：`.local-backups/InterviewFlow-before-0017-20261001-144200.dump`，SHA-256为 `c2cf2926afd0756031c35c014e441c47e3e3fdd75d1e5eac93a730ea9d800d8b`；同前缀roles.sql.backup不含密码，audit-before/after.json为逐表核查。归档目录/完整解码exit0；不是恢复演练。144048前缀归档来自隔离测试库，不要误作用户库备份。
@@ -32,7 +39,7 @@
 | `InterviewFlow-roles-before-0016-20260929-185442.sql.backup` | 迁移前角色定义，未包含角色密码 |
 | `InterviewFlow-audit-before-0016-20260929-185442.json` / `InterviewFlow-audit-after-0016-20260929-185442.json` | 逐表行数/内容摘要以及迁移前后权限和约束核查 |
 
-以上历次数据库归档均已读取目录并完整解码；未执行恢复演练。备份仍在同一台机器，建议另存一份到你自己的备份位置。数据库归档不代替图片文件和加密主密钥备份。
+以上历次数据库归档均已读取目录并完整解码；2026-10-03实际恢复并核验了0019前真实归档，其他归档没有据此声称恢复通过。备份仍在同一台机器，建议另存一份到你自己的备份位置。数据库归档不代替图片文件和加密主密钥备份。学习无费用实机步骤见 [学习验收](iteration-7-learning.md)，原PyCharm配置继续使用。
 
 ## 2. 首次设置 Worker 数据库密码
 
@@ -162,6 +169,10 @@ npm run dev:live
 
 模型结果未知不自动收费重试，可保留回答、略过评价继续，或显式同意主动重试（全会话最多两次）。配置修改后在暂停/阻塞页重新绑定；若会话已结束但复盘因配置失效而失败，可在复盘页绑定新模型，再单独重试汇总。工程测试未调用真实供应商，评分尚未人工校准。
 
-完整用户流程、恢复/保留规则和已实现边界见 [面试迭代说明](iteration-6-interview-agent.md) 与README第14节。长期画像、选词问答、收藏复习和语音后置。
+完整用户流程、恢复/保留规则和已实现边界见 [面试迭代说明](iteration-6-interview-agent.md) 与README第14节。收藏复习与选词助手已分别在7A/7B-1实现；长期画像、真正流式和语音后置。
 
 停止使用PyCharm停止按钮或对应终端Ctrl+C；取消任务不保证供应商停止已接收的计费请求。
+
+## 选词助手7B-1
+
+原四个Python模块重启即可，answer_worker现公平处理答案/面试/助手三类任务。供应商URL/模型/Key仍在页面模型设置；不增加第四Worker或新的环境Key。用户先按[7B验收](iteration-7b-study-assistant.md)检查选词、预览、草稿和最近讨论，再自行确认一次有费用的真实供应商请求。

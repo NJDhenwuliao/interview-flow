@@ -8,15 +8,16 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from backend.tests import test_answers_database as fixtures
-from backend.embedding_gateway import EmbeddingGateway
-from backend.embedding_schema import EmbeddingConfigInput, EmbeddingConfigUpdate, EmbeddingJobCreate
-from backend.reference_schema import ReferenceUpdate
-from backend.retrieval_schema import RetrievalPreviewCreate, FixedAnswerCreate
-from backend.services.embedding_configs import EmbeddingConfigService
-from backend.services.embedding_jobs import EmbeddingJobService
-from backend.services.retrieval_previews import RetrievalPreviewService
-from backend.services.retrieval import rank_candidates
-from backend.services.references import digest
+from backend.infrastructure.models.embedding_gateway import EmbeddingGateway
+from backend.modules.model_configs.embedding_schemas import EmbeddingConfigInput, EmbeddingConfigUpdate
+from backend.modules.retrieval.embedding_schemas import EmbeddingJobCreate
+from backend.modules.references.schemas import ReferenceUpdate
+from backend.modules.retrieval.schemas import RetrievalPreviewCreate, FixedAnswerCreate
+from backend.modules.model_configs.embedding_service import EmbeddingConfigService
+from backend.modules.retrieval.embedding_jobs import EmbeddingJobService
+from backend.modules.retrieval.previews import RetrievalPreviewService
+from backend.modules.retrieval.service import rank_candidates
+from backend.modules.references.service import digest
 
 
 @unittest.skipUnless(os.getenv("INTERVIEWFLOW_DB_TEST") == "1", "Opt-in real PostgreSQL tests")
@@ -158,7 +159,7 @@ class RetrievalDatabaseTests(unittest.TestCase):
         payload = FixedAnswerCreate(preview_id=preview["id"], preview_hash=preview["preview_hash"],
                                     model_config_id=self.model["id"], model_config_version=1, consent=True)
         key = uuid4()
-        with patch("backend.services.answer_jobs.preview", side_effect=AssertionError("must not reretrieve")):
+        with patch("backend.modules.answers.jobs.preview", side_effect=AssertionError("must not reretrieve")):
             jid = self.answer_jobs.create(self.ta, self.qid, payload, key)["id"]
             self.c.execute(text("UPDATE app.retrieval_previews SET expires_at=now()-interval '1 minute' WHERE id=:id"),
                            {"id": preview["id"]})
