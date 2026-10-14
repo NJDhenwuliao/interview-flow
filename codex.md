@@ -963,5 +963,5 @@ API、Worker 和存储可独立运行，但初期属于同一个模块化单体�
 - 实际完成：核实PR #3已合并，本地原HEAD与远端main内容树一致；从`5f8c63e`创建并推送`codex/learning-study-backend-refactor`，主实现提交`347e25b`，创建PR #4（`feat: add learning center, study assistant and modular backend`）。包含7A/7B-1、0019—0021前向迁移、图片识别错误兼容与反馈、后端模块化重构、测试和文档；仅清理一处末尾多余空行，没有改写已部署revision。
 - 验证：`python -m unittest discover -s backend/tests -t .`发现226项，88项离线通过、138项SQL按配置跳过；前端71项单元/组件测试、顺序执行的Mock/live类型检查及构建通过。8项live UI/API替身和5项Mock Chromium通过；Python编译、pip check、暂存差异空白与常见Token/密钥模式扫描通过。
 - 未验证：本次未重跑真实SQL/RLS、迁移、Redis或受限Worker浏览器链路；此前实施验证为历史记录，不作为重构后的真实链路复测结果。供应商质量、引用蕴含、真实流式、生产负载仍待验收。
-- 提交边界：上传文件、数据库归档/隔离集群、本机凭据、IDE配置、依赖和构建/测试产物均未纳入。无关`pelican-ride.html`与`crow-drinks-water.html`保留本地未跟踪；本轮自建5173/5174浏览器测试服务已按启动PID停止。
+- 提交边界：上传文件、数据库归档/隔离集群、本机凭据、IDE配置、依赖和构建/测试产物均未纳入。无关`pelican-ride.html`与`crow-drinks-water.html`保留本地未跟踪；本轮启动的测试进程已退出。收尾核实5173仍由2026-10-13启动的既有live进程监听，该用户服务保持运行，未停止。
 - 关键决策及下一步：保留旧启动入口，以既有三个Worker支撑学习助手；审查并合并PR #4后，沿用原配置重启API/Worker并验收真实链路。未来数据库变更仍先备份核验，再追加前向revision。
