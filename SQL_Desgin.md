@@ -1,7 +1,7 @@
 # InterviewFlow 数据库设计
 
 > 版本：v1.0 设计草案；日期：2026-09-07。
-> 状态：详细目标设计；2026-09-07 已按分阶段方案创建 `InterviewFlow` 数据库、39 张业务表及 Alembic 迁移。未落地模块仍是规划，具体边界见第 24.6 节及 `backend/DATABASE.md`。
+> 状态：详细目标设计；2026-10-04实际代码与本机InterviewFlow均为0021、93张app业务表，7A学习中心与7B-1选词助手已实施。未落地模块仍是规划，具体增量见第24.6—24.16节及 `backend/DATABASE.md`。
 > 范围：PostgreSQL 关系模型、pgvector 检索存储、权限隔离、历史版本、可靠执行、统计口径及需求演进。
 > 文件名按用户指定保留为 `SQL_Desgin.md`。本文是数据库详细设计的权威入口，产品边界仍以根目录 `codex.md` 为准。
 
@@ -1348,3 +1348,34 @@ API/Worker运行角色不变。新表全部ENABLE/FORCE RLS；Worker只执行领
 租约3分钟、generation/report epoch和token共同限制发布，暂停/结束/新命令会撤销旧执行。late invocation仅原token归档；恢复复用成功结果，不重收费。终态检查点/释放失败可重新领取，但终态只能done/read/checkpoint。报告领取、外发和发布前重核评价题目与资料依赖。仅当前item允许检索、Embedding和评价步骤。
 
 删除先墓碑，后台按FK顺序清除关联正文/证据/报告/checkpoint和本会话专用目标版本；session目标FK可空仅用于已删除墓碑。保留最小run/调用用量/工具哈希，不承诺备份或供应商数据即时擦除。正常草稿7天、已结束Graph数据30天；清理依赖现有答案Worker。
+
+### 24.15 2026-10-03 实施补充：0019/0020 学习中心7A
+
+代码与本机用户InterviewFlow均为0020、86张app表。新增4表，复用3张学习基础表；不建长期知识画像或聊天表。流程、测试与备份恢复事实见 `docs/iteration-7-learning.md`，具体DDL以已部署迁移为准，禁止原地改写0019/0020。
+
+| 实体 | 实际字段、关系与约束 |
+| --- | --- |
+| workspaces | learning_revision、next_learning_event_seq；写学习事实在空间锁内递增；0019回填触发现有row_version/updated_at更新，不改变旧业务字段 |
+| user_question_states | 增self_assessment_question_version_id及同题版本FK；现有收藏、自评、最后学习时间保持独立语义，首次无行时API投影row_version=0 |
+| learning_notes | 增question_version_id、note_kind=question/answer、同题版本FK与owner复合唯一；正文最多8000字符，每题50条/每用户2000条；答案锚点绑定实际可读版本，删除清正文/墓碑 |
+| study_events | 增题干版本、单调event_sequence、review_task/attempt/note ID及复合FK；旧事件按received_at/id确定性排序，不补造旧题干版本；事件不存笔记或回忆正文副本 |
+| review_tasks | owner/空间/题目版本、status、due_at、auto_continue、origin、scheduler_version、independent_streak/interval、timezone/local_date/reason、source/completed_event及parent_task；同题pending/paused部分唯一，parent唯一，状态与完成/取消时间一致 |
+| review_attempts | 同owner同题任务复合FK、task_row_version、冻结题目/答案版本、首次展示时间、active/completed/abandoned、24小时expires_at、完成事件；每任务一个活动attempt；答案同题同空间FK，写函数验证同题干版本；0020补充任务parent同题FK |
+| learning_commands | 固定operation、UUID请求键、输入hash、题目/note/task/attempt/event ID；同owner请求键唯一，回执不复制正文；0020增加整批interview_reviews回执，改输入复用同键拒绝 |
+| learning_interview_links | 同owner任务、session/item/可空assessment的真实复合FK；NULLS NOT DISTINCT唯一来源；每任务最多10条，删除面试在墓碑事务解除链接 |
+
+API只有受RLS控制的读取与固定学习函数执行权；七张学习表ENABLE/FORCE RLS，Worker无新表直接读写权。NOLOGIN执行者检查有效Cookie身份、空间、所有者、当前题目/答案可读性与版本。完成、事件和唯一续排在一个事务；暂停/改期/重新安排使旧attempt不可提交。0019→0020前向修复空值、来源ID、完成约束与服务器时区排期，不增加表。
+
+题目归并预览包含学习revision，归并同事务迁移通用笔记/状态/活动任务与追加事件；保留目标题已有自评/暂停状态，旧答案锚点需明确确认。最后来源失效后隐藏正文，专用函数仍能清除不可读关联；有其他有效来源时保持独立学习。
+
+排期生产实现为事务内SQL，Python规则作为测试基线。自报独立且明确无提示连续次数对应1/3/7/14/30天，其他结果归零安排1天；用户时区当地09:00，服务端时间判定。回忆文本仅页面内存，数据库只保存结果/提示/是否展示参考等事实，不能据此推断技术正确率。
+
+助手先备份完整解码后升级用户库。0019仅workspace版本/更新时间变化，已独立恢复真实归档并核验82表业务内容；0019→0020全部86表原列摘要一致。独立空库迁移/重复、203后端全套、29定向及双连接验证通过。完整账号擦除、笔记修订正文历史、通知与7B—7D仍是规划。
+
+### 24.16 2026-10-04 实施补充：0021选词学习助手
+
+新增study_threads/messages/previews/evidence/jobs/message_citations/commands七表，共93表；learning_notes新增source_study_message_id及linked/independent来源模式。线程固定题目/答案版本、段落、Unicode码点和原文hash；有限历史与固定证据由服务端构建，用户逐次确认外发。
+
+同owner/空间/题目复合FK、命令键唯一、每线程活动任务唯一、正式助手消息/初始导出笔记唯一；API只窄写函数，Worker只任务函数，全表ENABLE/FORCE RLS。模型结果先持久化再发布，未知不自动收费重发；撤回/删除清正文及linked笔记，独立笔记保留。保守失效范围与限额见[实际实现](docs/iteration-7b-study-assistant.md)。
+
+0021已备份核验后部署到5432，原86表原列摘要不变；以后修复追加revision，不改已部署迁移。真正流式、全站聊天及长期画像继续后置。

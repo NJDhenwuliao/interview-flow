@@ -6,11 +6,11 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from backend.app_config import Settings
+from backend.core.config import Settings
 from backend.main import create_app
-from backend.library_schema import LibraryFilter, QuestionEdit, TermCreate
-from backend.schemas import SourceCreate
-from backend.services.sources import payload_hash
+from backend.modules.library.schemas import LibraryFilter, QuestionEdit, TermCreate
+from backend.modules.sources.schemas import SourceCreate
+from backend.modules.sources.service import payload_hash
 from backend.evaluation.corpus import build_corpus, dataset_hash
 from backend.evaluation.extraction import evaluate
 

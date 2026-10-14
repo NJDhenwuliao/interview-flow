@@ -11,13 +11,15 @@ import httpx
 from pydantic import ValidationError
 from redis.exceptions import ConnectionError as RedisError
 
-from backend.app_config import Settings
-from backend.errors import ApiError
-from backend.extraction_schema import ExtractionResult, ModelInput, ModelUpdate, PaidConsent, validate_evidence
-from backend.extraction_worker import process_one
+from backend.core.config import Settings
+from backend.core.errors import ApiError
+from backend.modules.extraction.schemas import ExtractionResult, validate_evidence
+from backend.modules.model_configs.schemas import ModelInput, ModelUpdate
+from backend.core.schemas import PaidConsent
+from backend.workers.extraction import process_one
 from backend.main import create_app
-from backend.model_gateway import ENDPOINT, KeyVault, ModelGateway
-from backend.task_signal import TaskSignal
+from backend.infrastructure.models.chat_gateway import ENDPOINT, KeyVault, ModelGateway
+from backend.infrastructure.redis.task_signal import TaskSignal
 
 SOURCE = "某公司后端一面：解释事务隔离。😀如何排查死锁？"
 RESULT = {"is_interview": True, "cases": [{"company": {"value": "某公司", "evidence": "某公司"},

@@ -31,6 +31,8 @@ async function stub(page: Page, initial: string) {
     if (path === '/auth/me') body = { id: 'interview-user', workspace_id: 'workspace', display_name: '面试练习者', locale: 'zh-CN', timezone: 'Asia/Shanghai' }
     else if (path === '/model-configs') body = [model]
     else if (path === '/embedding-configs' || path === '/library-terms') body = []
+    else if (path.endsWith('/state')) body = {question_id:'q',question_version_id:'v',row_version:0,is_favorite:false,self_assessment:'unstudied',review:null}
+    else if (path.startsWith('/learning/')) body = {items:[],has_more:false}
     else if (path === '/references') body = { items: [], page: 1, has_more: false }
     else if (path === '/interviews/scope-preview') body = { scope_hash: '0'.repeat(64), candidate_count: 8, reference_count: 0, missing_indexes: 0, topics: ['Agent', 'RAG'] }
     else if (path === '/interviews') body = method === 'GET' ? { items: [session()], page: 1, has_more: false } : session()

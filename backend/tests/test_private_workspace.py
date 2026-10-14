@@ -12,14 +12,15 @@ from uuid import uuid4
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import DBAPIError
 
-from backend.app_config import Settings
-from backend.app_db import Database, HEAD
-from backend.db_config import database_url
-from backend.errors import ApiError
-from backend.schemas import RegisterInput, SourceCreate, SourceUpdate, LoginInput
-from backend.security import token_hash
-from backend.services.auth import AuthService
-from backend.services.sources import SourceService
+from backend.core.config import Settings
+from backend.infrastructure.database.session import Database, HEAD
+from backend.infrastructure.database.migration_config import database_url
+from backend.core.errors import ApiError
+from backend.modules.auth.schemas import RegisterInput, LoginInput
+from backend.modules.sources.schemas import SourceCreate, SourceUpdate
+from backend.core.security import token_hash
+from backend.modules.auth.service import AuthService
+from backend.modules.sources.service import SourceService
 
 
 class RollbackDatabase(Database):

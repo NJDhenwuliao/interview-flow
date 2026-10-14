@@ -22,14 +22,14 @@ watch(() => auth.user?.id, () => {
   menu.value = false
   error.value = ''
 }, { flush: 'sync' })
-const items = [
+const items: { path: string; title: string; icon: string; planned?: boolean }[] = [
   { path: '/workspace', title: '工作台', icon: 'LayoutDashboard' },
   { path: '/materials', title: '面经资料', icon: 'FolderOpen' },
   { path: '/extractions', title: '整理与审核', icon: 'FileText' },
   { path: '/explore', title: '个人题库', icon: 'BookOpen' },
   { path: '/references', title: '参考资料', icon: 'FileText' },
   { path: '/interviews', title: '模拟面试', icon: 'UsersRound' },
-  { path: '/learning', title: '学习复盘', icon: 'ChartNoAxesCombined', planned: true },
+  { path: '/learning', title: '学习中心', icon: 'ChartNoAxesCombined' },
 ]
 let channel: BroadcastChannel | null = null
 function expired() {

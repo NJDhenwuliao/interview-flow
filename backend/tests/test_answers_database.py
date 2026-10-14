@@ -7,12 +7,12 @@ from uuid import uuid4
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
-from backend.answer_schema import AnswerCreate, AnswerAction, AnswerRevision, AnswerResult
-from backend.reference_schema import ReferenceInput, ReferenceUpdate, PreviewInput
-from backend.services.references import ReferenceService
-from backend.services.retrieval import RetrievalService
-from backend.services.answer_jobs import AnswerJobService
-from backend.services.answers import AnswerService
+from backend.modules.answers.schemas import AnswerCreate, AnswerAction, AnswerRevision, AnswerResult
+from backend.modules.references.schemas import ReferenceInput, ReferenceUpdate, PreviewInput
+from backend.modules.references.service import ReferenceService
+from backend.modules.retrieval.service import RetrievalService
+from backend.modules.answers.jobs import AnswerJobService
+from backend.modules.answers.service import AnswerService
 from backend.tests import test_library_database as library_fixtures
 from backend.tests.test_answers import ANSWER
 
@@ -159,7 +159,7 @@ class AnswerDatabaseTests(unittest.TestCase):
         self.assert_status(409, lambda: self.answers.action(self.ta, old["id"], AnswerAction(row_version=old["row_version"])))
 
     def test_question_change_marks_stale_and_source_removal_hides(self):
-        from backend.library_schema import QuestionEdit
+        from backend.modules.library.schemas import QuestionEdit
         _, answer = self.generated()
         question = self.library.detail(self.ta, self.qid)
         self.library.edit(self.ta, self.qid, QuestionEdit(row_version=question["row_version"],

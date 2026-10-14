@@ -10,23 +10,24 @@ from uuid import uuid4
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
-from backend.errors import ApiError
-from backend.extraction_schema import ReviewInput, ExtractionResult
-from backend.interview_runtime import process_one
-from backend.interview_schema import InterviewCreate, InterviewTarget, InterviewScope, InterviewAction, InterviewAnswer, InterviewDraft, ScopePreview
-from backend.services.interviews import InterviewService
-from backend.services.references import ReferenceService
-from backend.reference_schema import ReferenceInput
-from backend.scoped_checkpoint import ScopedCheckpointSaver
-from backend.interview_runtime import InterviewRuntime, ExecutionBlocked
+from backend.core.errors import ApiError
+from backend.modules.extraction.schemas import ReviewInput, ExtractionResult
+from backend.modules.interviews.runtime import process_one
+from backend.modules.interviews.schemas import InterviewCreate, InterviewTarget, InterviewScope, InterviewAction, InterviewAnswer, InterviewDraft, ScopePreview
+from backend.modules.interviews.service import InterviewService
+from backend.modules.references.service import ReferenceService
+from backend.modules.references.schemas import ReferenceInput
+from backend.infrastructure.database.checkpoints import ScopedCheckpointSaver
+from backend.modules.interviews.runtime import InterviewRuntime, ExecutionBlocked
 from backend.tests import test_extraction_database as fixture
 from backend.tests.test_extraction import RESULT
-from backend.embedding_gateway import EmbeddingGateway
-from backend.embedding_schema import EmbeddingConfigInput, EmbeddingJobCreate
-from backend.services.embedding_configs import EmbeddingConfigService
-from backend.services.embedding_jobs import EmbeddingJobService
-from backend.extraction_schema import ModelUpdate
-from backend.interview_schema import ModelBinding
+from backend.infrastructure.models.embedding_gateway import EmbeddingGateway
+from backend.modules.model_configs.embedding_schemas import EmbeddingConfigInput
+from backend.modules.retrieval.embedding_schemas import EmbeddingJobCreate
+from backend.modules.model_configs.embedding_service import EmbeddingConfigService
+from backend.modules.retrieval.embedding_jobs import EmbeddingJobService
+from backend.modules.model_configs.schemas import ModelUpdate
+from backend.modules.interviews.schemas import ModelBinding
 
 
 class WorkerEngine:

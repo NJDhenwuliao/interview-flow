@@ -1,8 +1,8 @@
 # InterviewFlow：启动与验收
 
-更新：2026-10-02。新增文字模拟面试Agent v1：目标/范围、覆盖计划、训练/模拟模式、有限追问、恢复与独立有证据复盘；沿用图片、文本、题库、参考答案和混合检索。传统OCR、收藏复习、选词问答、自动语义归并及跨面试长期画像尚未实现。Mock仍独立保留。
+更新：2026-10-12。后端已按业务模块重构目录，导航见 [后端目录说明](../docs/backend-structure.md)。原API、三个Worker和管理命令仍可使用，PyCharm环境变量不变，本次无需数据库升级。7B-1选词学习助手、7A学习中心、文字模拟面试、图片导入、题库、参考答案及混合检索沿用原实现。真正流式、传统OCR、自动语义归并及跨面试长期画像后置。Mock仍独立保留。
 
-当前API/Worker要求 **0018_interview_agent**，82张app表。本机已执行的数据库状态以 [本机运行配置](../docs/local-runtime-setup.md) 为准；沿用现有API/Worker密码与加密主密钥。面试验收见第14节，图片见第13节，4B见第11节，兼容配置见第12节。以下命令均从 `D:\code3\MJAI` 执行。
+当前API/Worker要求 **0021_study_assistant**，93张app表。本机已备份升级，详情见 [本机运行配置](../docs/local-runtime-setup.md)；沿用现有API/Worker密码与加密主密钥。学习助手见第16节，学习中心见第15节，面试见第14节，图片见第13节，4B见第11节，兼容配置见第12节。以下命令均从 `D:\code3\MJAI` 执行。
 
 ## 1. 依赖
 
@@ -147,7 +147,7 @@ try {
 }
 ```
 
-本节最初对应0007；现在 `upgrade head` 会继续到 `0018_interview_agent (head)`。本机已升级，无需再次执行。`interviewflow_app` 已启用则不用再次配置；之后只使用原来的APP_DB_PASSWORD。Worker密码由你设置，不会写入文件。角色已启用后只有明确更换密码才加 `--rotate`。
+本节最初对应0007；现在 `upgrade head` 会继续到 `0021_study_assistant (head)`。本机已升级，无需再次执行。`interviewflow_app` 已启用则不用再次配置；之后只使用原来的APP_DB_PASSWORD。Worker密码由你设置，不会写入文件。角色已启用后只有明确更换密码才加 `--rotate`。
 
 ### 加密主密钥：生成一次，API 与 Worker 共用
 
@@ -223,7 +223,7 @@ try {
 }
 ```
 
-本节为0009题库版本历史说明。当前执行 `upgrade head` 的预期为 `0018_interview_agent (head)`，本机已升级，见第14节和本机配置。按原PyCharm配置重新启动API和Worker，前端仍 `npm run dev:live`。若尚未完成0007所需Worker角色/主密钥配置，仍需先完成第8节相应部分；不要通过跳过迁移、切换postgres运行API或放宽表权限绕开报错。
+本节为0009题库版本历史说明。当前执行 `upgrade head` 的预期为 `0021_study_assistant (head)`，本机已升级，见第15节和本机配置。按原PyCharm配置重新启动API和Worker，前端仍 `npm run dev:live`。若尚未完成0007所需Worker角色/主密钥配置，仍需先完成第8节相应部分；不要通过跳过迁移、切换postgres运行API或放宽表权限绕开报错。
 
 新增操作：
 
@@ -255,7 +255,7 @@ cd D:\code3\MJAI
 backend/.venv/Scripts/python -m backend.answer_worker
 ```
 
-PyCharm选择**模块名称** `backend.answer_worker`，解释器 `D:\code3\MJAI\backend\.venv\Scripts\python.exe`，工作目录 `D:\code3\MJAI`。环境变量沿用抽取Worker的APP_DB_HOST/PORT/NAME、WORKER_DB_PASSWORD、MODEL_ENCRYPTION_KEY及Redis配置。不要直接运行services里的文件；不要把PGPASSWORD留给运行服务。
+PyCharm选择**模块名称** `backend.answer_worker`，解释器 `D:\code3\MJAI\backend\.venv\Scripts\python.exe`，工作目录 `D:\code3\MJAI`。环境变量沿用抽取Worker的APP_DB_HOST/PORT/NAME、WORKER_DB_PASSWORD、MODEL_ENCRYPTION_KEY及Redis配置。业务实现已归入 `modules/`，请通过API/Worker模块启动；不要把PGPASSWORD留给运行服务。
 
 API、两个Worker必须共享同一持久MODEL_ENCRYPTION_KEY；不要为每次启动重新生成。只试参考资料/检索预览时不需要调用模型；生成答案仍需有效模型配置并在页面确认费用。
 
@@ -275,7 +275,7 @@ npm run dev:live
 5. 生成后手动“展开答案”，点引用核对原文；可以修订为新版本、设为当前学习答案或撤回。
 6. 更新参考资料后旧答案提示需更新；移除资料后相关答案不可读。取消任务不能保证撤回远端费用。
 
-参考资料及Markdown以安全源文展示，答案为纯文本结构化段落；不执行HTML或自动加载远程图片。第一版是关键词检索，不是向量RAG；尚无收藏、选词问答或模拟面试。
+参考资料及Markdown以安全源文展示，答案为纯文本结构化段落；不执行HTML或自动加载远程图片。4A当时仅有关键词检索；当前已另行实现4B混合检索、面试和收藏复习，选词问答仍未接入。
 
 离线评测工具：
 
@@ -288,7 +288,7 @@ backend/.venv/Scripts/python -m backend.evaluation.answers --self-check --split 
 
 ## 11. 外部 Embedding 与固定预览：原 4B 验收流程
 
-4B新增0013—0015、6张表，0016升级配置，当时55张app表；当前图片与面试增量后共82张。新环境升级时先停止API及所有Worker，备份需要保留的数据，再执行前向迁移。`upgrade head` / `current` 应显示 `0018_interview_agent (head)`。**不要直接运行迁移env.py或服务模块文件**。本机5432已于2026-10-02备份并升级到0018，不需要再重复操作，核查记录见 [本机配置](../docs/local-runtime-setup.md)。
+4B新增0013—0015、6张表，0016升级配置，当时55张app表；当前图片、面试、学习与助手增量后共93张。新环境升级时先停止API及所有Worker，备份需要保留的数据，再执行前向迁移。`upgrade head` / `current` 应显示 `0021_study_assistant (head)`。**不要直接运行迁移env.py或服务模块文件**。本机5432已于2026-10-04备份并升级到0021，不需要再重复操作，核查记录见 [本机配置](../docs/local-runtime-setup.md)。
 
 无需安装torch、GPU运行时或本地Embedding模型，没有新增依赖。复用原持久 `MODEL_ENCRYPTION_KEY`，不重新生成；API、抽取/答案/检索Worker使用同一个主密钥。Embedding API Key通过登录后的“模型与密钥”页输入，后端加密保存，不写代码、环境示例或浏览器长期存储。与DeepSeek聊天密钥分别配置。
 
@@ -332,7 +332,7 @@ PyCharm运行配置：
 
 自定义 URL 在请求时解析所有地址并拒绝非公网 IP；实际 TCP 连接固定到已检查 IP，通过原始域名作 Host、TLS SNI 和证书验证。禁用代理和重定向，不支持本机/内网 HTTP 兼容服务。这是公开互联网 HTTPS 接口的受控接入，并非声称所有第三方兼容服务均可用。避免使用会路由到非公网地址的分流 DNS；网络防火墙仍建议限制出站。
 
-**本机升级历史：**2026-09-29曾备份并完成0015→0016，2026-10-02已继续备份升级到 `0018_interview_agent (head)`；没有调用真实模型，也未更换API/Worker数据库密码或模型加密主密钥。备份与行数/内容核查详见 [本机运行配置](../docs/local-runtime-setup.md) 第1节。以下为0016时期的历史示例，本机无需运行。后续由助手使用 `backend.maintenance_upgrade` 先备份、完整解码核验，再迁移并核对原列指纹。
+**本机升级历史：**2026-09-29曾备份并完成0015→0016，2026-10-04已继续备份升级到 `0021_study_assistant (head)`；没有调用真实模型，也未更换API/Worker数据库密码或模型加密主密钥。备份与行数/内容核查详见 [本机运行配置](../docs/local-runtime-setup.md) 第1节。以下为0016时期的历史示例，本机无需运行。后续由助手使用 `backend.maintenance_upgrade` 先备份、完整解码核验，再迁移并核对原列指纹。
 
 本机管理员备份与升级示例（只在已停 API/Worker 时执行；请在自己的 PowerShell 中输入密码，不要发送给聊天或提交到仓库）：
 
@@ -384,3 +384,23 @@ API与抽取Worker共享本地目录，默认项目根 `uploads/`。可在两者
 草稿自动保存7天、不发模型；正式提交后才评价。训练模式一组结束后反馈，模拟模式结束后复盘。暂停/刷新恢复已有记录；未知模型结果不自动重试，主动重试最多两次且重新确认。可保留回答、不评价继续。模型改版时暂停/阻塞页面重新绑定；Embedding空间变更需新会话。
 
 结束后复盘独立生成，汇总失败不丢失问答，可单独重试。逐项0–4练习评价有回答引文与固定参考片段，不计算总分或录取概率。真实模型效果和量表尚未人工验收。实现/限制/工程测试见 [本次说明](../docs/iteration-6-interview-agent.md)。
+
+## 15. 学习中心7A：先做无模型费用验收
+
+本机数据库已由助手备份升级至0021，93张app表，无需再次迁移、provision、生成主密钥或添加依赖。原API和三个Worker配置保持；重启原四个Python模块，前端运行 `npm run dev:live`。收藏、笔记、复习及排期无需模型服务，也不需要新的Worker或Redis定时任务。
+
+从题目详情收藏、设置自评、写笔记并加入立即复习；打开学习中心，先回忆再展开参考，主动选择回忆结果、提示情况及可选自评后提交。独立且明确无提示的连续回忆按1/3/7/14/30天续排；其他情况1天后。没有参考时需确认“仅记录自报结果”，多个采用答案需选择。查看答案不自动完成，不代表掌握或技术正确性。
+
+检查任务暂停、恢复、改期、取消、关闭续排与下一日期；刷新验证持久化。题干改版需按新版重新安排，普通分类调整不改变冻结题干。笔记冲突保留草稿，只有明确重新加载才换编辑基准；回忆文字仅在当前页面临时保存，离开会提示。
+
+已结束面试复盘可批量加入最多10项；已有同题任务保留排期。学习中心选最多10道题进入原面试设置，无费用检查范围；真正准备/评价仍需原外发与费用确认。工作台同步近期学习，来源失效时隐藏内容并在“需要处理”清理关联。
+
+接口前缀 `/api/v1/learning`，写入带UUID `Idempotency-Key` 与对应row_version；身份来自Cookie。设计差异、203后端/64前端/8live替身/5Mock测试、备份恢复核查和完整验收步骤见 [学习实现说明](../docs/iteration-7-learning.md)。选词AI问答已在第16节实现；跨次分析与个性化仍后置。
+
+## 16. 选词AI学习助手7B-1
+
+本机0021已经备份升级。沿用原密码、MODEL_ENCRYPTION_KEY、API与三个Worker，重启原四个Python模块和live前端；学习助手由backend.answer_worker处理，不增加Worker、Embedding调用或环境供应商Key。
+
+进入题目详情，选择题干或展开答案后选择单段文字，点击解释/举例/比较/问AI；也可使用整题/整段问AI。选模型和参考资料，先查看固定发送内容，再逐次确认外发。没有证据时不会调用模型，可主动选择标记未核对的通用解释。关闭侧栏不取消任务；最近讨论恢复已有记录，HTTP响应丢失时先核对回执，结果未知只能主动重试。
+
+可将解释编辑后存为来源关联笔记，来源撤回或讨论删除后会失效；笔记编辑中可明确转为独立笔记。桌面阅读区与助手并列，窄屏覆盖抽屉，手机全屏；引用就地展开。无费用选词/预览、真实供应商测试步骤、限额与验证边界见[7B实现说明](../docs/iteration-7b-study-assistant.md)。

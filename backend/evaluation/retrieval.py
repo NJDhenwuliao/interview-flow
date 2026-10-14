@@ -14,13 +14,13 @@ from uuid import uuid4
 
 from sqlalchemy import text
 
-from backend.embedding_gateway import SILICONFLOW
-from backend.embedding_schema import EmbeddingJobCreate
-from backend.library_schema import QuestionEdit
-from backend.reference_schema import ReferenceInput
-from backend.retrieval_schema import RetrievalPreviewCreate
-from backend.services.references import digest
-from backend.services.retrieval import rank_candidates
+from backend.infrastructure.models.embedding_gateway import SILICONFLOW
+from backend.modules.retrieval.embedding_schemas import EmbeddingJobCreate
+from backend.modules.library.schemas import QuestionEdit
+from backend.modules.references.schemas import ReferenceInput
+from backend.modules.retrieval.schemas import RetrievalPreviewCreate
+from backend.modules.references.service import digest
+from backend.modules.retrieval.service import rank_candidates
 
 TOPICS = [
     ("dev", "事务隔离", "事务隔离限制并发事务间的相互影响。不同隔离级别的现象应依据数据库版本核对。"),

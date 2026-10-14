@@ -5,7 +5,9 @@ import ImageImportPanel from '../ImageImportPanel.vue'
 import { imageApi } from '@/services/imageApi'
 import { extractionApi } from '@/services/extractionApi'
 import { ApiError } from '@/services/liveApi'
-vi.mock('@/services/imageApi', () => ({ imageApi: { list: vi.fn(), upload: vi.fn(), create: vi.fn(), detail: vi.fn(), removeAsset: vi.fn() },
+vi.mock('@/services/imageApi', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/services/imageApi')>(),
+  imageApi: { list: vi.fn(), upload: vi.fn(), create: vi.fn(), detail: vi.fn(), removeAsset: vi.fn(), retry: vi.fn() },
   imageUrl: (id: string) => `/image/${id}`, imageStatus: () => '已登记' }))
 vi.mock('@/services/extractionApi', () => ({ extractionApi: { models: vi.fn(), visionModels: vi.fn() } }))
 async function render() {
@@ -73,6 +75,69 @@ describe('image import', () => {
     vi.mocked(imageApi.detail).mockRejectedValue(new ApiError(404, 'SOURCE_REMOVED', 'removed'))
     await refresh.trigger('click'); await flushPromises()
     expect(wrapper.find('.recognition-detail').exists()).toBe(false)
+    wrapper.unmount()
+  })
+  it('explains format failures without claiming an unavailable transcript was saved or retrying automatically', async () => {
+    const wrapper = await render()
+    const job = { id: 'j', title: 'failed transcript', status: 'failed', mode: 'review' as const,
+      row_version: 1, document_id: null, extraction_job_id: null, duplicate_document_id: null,
+      extraction_status: null, review_origin: null, error_code: 'RECOGNITION_INVALID_JSON', warnings: [], created_at: '',
+      items: [{ id: 'i', asset_id: 'a', ordinal: 0, status: 'failed', attempt: 2,
+        error_code: 'RECOGNITION_INVALID_JSON', text_content: null, warnings: [], width: 300, height: 500 }] }
+    vi.mocked(imageApi.list).mockResolvedValue({ items: [job], has_more: false, page: 1 })
+    const refresh = wrapper.findAll('button').find(b => b.text() === '刷新')!
+    await refresh.trigger('click'); await flushPromises()
+    vi.mocked(imageApi.detail).mockResolvedValue(job)
+    await wrapper.find('.import-row').trigger('click'); await flushPromises()
+    expect(wrapper.text()).toContain('模型未返回完整有效的 JSON')
+    expect(wrapper.text()).toContain('当前没有通过校验的可用转录')
+    expect(wrapper.text()).not.toContain('识别内容保留在下方，可核对原图')
+    expect(wrapper.findAll('button').some(b => b.text() === '检查图片识别配置')).toBe(true)
+    expect(imageApi.retry).not.toHaveBeenCalled()
+    // A later refresh with one successful image must accurately retain partial results.
+    vi.mocked(imageApi.detail).mockResolvedValue({ ...job, items: [...job.items, {
+      id: 'i2', asset_id: 'a2', ordinal: 1, status: 'succeeded', attempt: 1,
+      error_code: null, text_content: '1. 解释事务', warnings: [], width: 300, height: 500 }] })
+    await refresh.trigger('click'); await flushPromises()
+    expect(wrapper.text()).toContain('已保存的可用转录保留在下方')
+    expect(wrapper.text()).toContain('1. 解释事务')
+    expect(wrapper.text()).not.toContain('当前没有通过校验的可用转录')
+    expect(imageApi.retry).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+  it('shows a rejected retry beside the task and distinguishes an accepted retry waiting for a worker', async () => {
+    const wrapper = await render()
+    const job = { id: 'j', title: 'failed transcript', status: 'failed', mode: 'review' as const,
+      row_version: 1, document_id: null, extraction_job_id: null, duplicate_document_id: null,
+      extraction_status: null, review_origin: null, error_code: 'RECOGNITION_INVALID', warnings: [], created_at: '',
+      items: [{ id: 'i', asset_id: 'a', ordinal: 0, status: 'failed', attempt: 2,
+        error_code: 'RECOGNITION_INVALID', text_content: null, warnings: [], width: 300, height: 500 }] }
+    vi.mocked(imageApi.list).mockResolvedValue({ items: [job], has_more: false, page: 1 })
+    await wrapper.findAll('button').find(b => b.text() === '刷新')!.trigger('click'); await flushPromises()
+    vi.mocked(imageApi.detail).mockResolvedValue(job)
+    await wrapper.find('.import-row').trigger('click'); await flushPromises()
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    vi.mocked(imageApi.retry).mockRejectedValueOnce(new ApiError(409, 'SOURCE_OR_CONFIG_CHANGED',
+      '配置已变更或重试次数已达上限，请重新导入并确认外发'))
+    await wrapper.find('.recognition-detail').findAll('button').find(b => b.text().startsWith('重试失败图片'))!.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.recognition-detail').text()).toContain('SOURCE_OR_CONFIG_CHANGED')
+    expect(wrapper.find('.recognition-detail').text()).toContain('请重新导入并确认外发')
+    expect(imageApi.retry).toHaveBeenCalledTimes(1)
+    vi.mocked(imageApi.retry).mockResolvedValueOnce(undefined)
+    const queued = { ...job, status: 'queued', error_code: null,
+      items: [{ ...job.items[0]!, status: 'queued', error_code: null }] }
+    vi.mocked(imageApi.detail).mockResolvedValue(queued)
+    await wrapper.find('.recognition-detail').findAll('button').find(b => b.text().startsWith('重试失败图片'))!.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.recognition-detail').text()).toContain('重试请求已受理')
+    expect(wrapper.find('.recognition-detail').text()).toContain('领取后尝试次数才会增加')
+    expect(wrapper.find('.recognition-detail').text()).not.toContain('SOURCE_OR_CONFIG_CHANGED')
+    expect(imageApi.retry).toHaveBeenCalledTimes(2)
+    vi.mocked(imageApi.detail).mockResolvedValue({ ...queued, status: 'failed', error_code: 'RECOGNITION_INVALID_JSON' })
+    await wrapper.findAll('button').find(b => b.text() === '刷新')!.trigger('click'); await flushPromises()
+    expect(wrapper.find('.recognition-detail').text()).not.toContain('重试请求已受理')
+    expect(imageApi.retry).toHaveBeenCalledTimes(2)
     wrapper.unmount()
   })
 })

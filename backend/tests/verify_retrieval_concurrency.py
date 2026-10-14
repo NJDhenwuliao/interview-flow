@@ -8,27 +8,30 @@ from uuid import uuid4
 from cryptography.fernet import Fernet
 from sqlalchemy import create_engine, text
 
-from backend.app_config import Settings
-from backend.app_db import HEAD
-from backend.db_config import database_url
-from backend.embedding_gateway import EmbeddingGateway
-from backend.embedding_schema import EmbeddingConfigInput, EmbeddingJobCreate
-from backend.extraction_schema import ModelInput, ExtractionCreate, ExtractionResult, ReviewInput
-from backend.library_schema import LibraryFilter
-from backend.model_gateway import ModelGateway, KeyVault
-from backend.reference_schema import ReferenceInput
-from backend.retrieval_schema import RetrievalPreviewCreate
-from backend.schemas import RegisterInput, SourceCreate
-from backend.services.auth import AuthService
-from backend.services.embedding_configs import EmbeddingConfigService
-from backend.services.embedding_jobs import EmbeddingJobService
-from backend.services.extractions import ExtractionService
-from backend.services.library import LibraryService
-from backend.services.models import ModelService
-from backend.services.references import ReferenceService, digest
-from backend.services.retrieval import rank_candidates
-from backend.services.retrieval_previews import RetrievalPreviewService
-from backend.services.sources import SourceService
+from backend.core.config import Settings
+from backend.infrastructure.database.session import HEAD
+from backend.infrastructure.database.migration_config import database_url
+from backend.infrastructure.models.embedding_gateway import EmbeddingGateway
+from backend.modules.model_configs.embedding_schemas import EmbeddingConfigInput
+from backend.modules.retrieval.embedding_schemas import EmbeddingJobCreate
+from backend.modules.model_configs.schemas import ModelInput
+from backend.modules.extraction.schemas import ExtractionCreate, ExtractionResult, ReviewInput
+from backend.modules.library.schemas import LibraryFilter
+from backend.infrastructure.models.chat_gateway import ModelGateway, KeyVault
+from backend.modules.references.schemas import ReferenceInput
+from backend.modules.retrieval.schemas import RetrievalPreviewCreate
+from backend.modules.auth.schemas import RegisterInput
+from backend.modules.sources.schemas import SourceCreate
+from backend.modules.auth.service import AuthService
+from backend.modules.model_configs.embedding_service import EmbeddingConfigService
+from backend.modules.retrieval.embedding_jobs import EmbeddingJobService
+from backend.modules.extraction.service import ExtractionService
+from backend.modules.library.service import LibraryService
+from backend.modules.model_configs.service import ModelService
+from backend.modules.references.service import ReferenceService, digest
+from backend.modules.retrieval.service import rank_candidates
+from backend.modules.retrieval.previews import RetrievalPreviewService
+from backend.modules.sources.service import SourceService
 from backend.tests.test_private_workspace import RollbackDatabase
 from backend.tests.test_extraction import RESULT, SOURCE
 

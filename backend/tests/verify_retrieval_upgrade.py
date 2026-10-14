@@ -6,8 +6,8 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine, text
 
-from backend.app_db import HEAD
-from backend.db_config import database_url
+from backend.infrastructure.database.session import HEAD
+from backend.infrastructure.database.migration_config import database_url
 
 
 def main():

@@ -13,7 +13,7 @@ vi.mock('@/services/libraryApi', async (original) => {
 })
 afterEach(() => { vi.clearAllMocks(); vi.unstubAllGlobals() })
 const sample = () => ({
-  id: 'q', row_version: 2, version_no: 1, title: '原始标准题', question_kind: 'concept' as const,
+  id: 'q', question_version_id: 'qv', row_version: 2, version_no: 1, title: '原始标准题', question_kind: 'concept' as const,
   topic_labels: ['数据库'], created_at: '2026-09-19T00:00:00Z', sources: [], sources_has_more: false,
 })
 async function render(path: string) {
@@ -24,7 +24,7 @@ async function render(path: string) {
   ] })
   await router.push(path)
   await router.isReady()
-  const wrapper = mount(RouterView, { global: { plugins: [router], stubs: { LiveAnswerPanel: true } } })
+  const wrapper = mount(RouterView, { global: { plugins: [router], stubs: { LiveAnswerPanel: true, QuestionLearningPanel: true, StudyAssistantPanel: true } } })
   await flushPromises()
   return { wrapper, router }
 }
@@ -59,7 +59,7 @@ describe('live targeted library pages', () => {
     vi.mocked(libraryApi.detail).mockResolvedValue({ ...sample(), row_version: 3, title: '服务器最新题干' })
     await wrapper.findAll('button').find(b => b.text() === '保留草稿并读取最新状态')!.trigger('click')
     await flushPromises()
-    expect(wrapper.find('h1').text()).toBe('服务器最新题干')
+    expect(wrapper.find('.question-reading-card').text()).toContain('服务器最新题干')
     expect(wrapper.find('textarea').element.value).toBe('我的未保存草稿')
     wrapper.unmount()
   })

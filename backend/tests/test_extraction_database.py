@@ -9,17 +9,19 @@ from cryptography.fernet import Fernet
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import DBAPIError
 
-from backend.app_config import Settings
-from backend.app_db import HEAD
-from backend.db_config import database_url
-from backend.errors import ApiError
-from backend.extraction_schema import ExtractionCreate, ExtractionResult, ModelInput, ModelUpdate, ReviewInput
-from backend.model_gateway import KeyVault, ModelGateway
-from backend.schemas import RegisterInput, SourceCreate, SourceUpdate
-from backend.services.auth import AuthService
-from backend.services.sources import SourceService
-from backend.services.models import ModelService
-from backend.services.extractions import ExtractionService
+from backend.core.config import Settings
+from backend.infrastructure.database.session import HEAD
+from backend.infrastructure.database.migration_config import database_url
+from backend.core.errors import ApiError
+from backend.modules.extraction.schemas import ExtractionCreate, ExtractionResult, ReviewInput
+from backend.modules.model_configs.schemas import ModelInput, ModelUpdate
+from backend.infrastructure.models.chat_gateway import KeyVault, ModelGateway
+from backend.modules.auth.schemas import RegisterInput
+from backend.modules.sources.schemas import SourceCreate, SourceUpdate
+from backend.modules.auth.service import AuthService
+from backend.modules.sources.service import SourceService
+from backend.modules.model_configs.service import ModelService
+from backend.modules.extraction.service import ExtractionService
 from backend.tests.test_private_workspace import RollbackDatabase
 from backend.tests.test_extraction import RESULT, SOURCE
 

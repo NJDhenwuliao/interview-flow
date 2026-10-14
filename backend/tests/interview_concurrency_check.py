@@ -13,12 +13,12 @@ from uuid import uuid4
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import DBAPIError
 
-from backend.app_db import Database
-from backend.db_config import database_url
-from backend.errors import ApiError
-from backend.interview_runtime import InterviewRuntime, ExecutionBlocked
-from backend.interview_schema import InterviewAnswer, InterviewDraft
-from backend.services.interviews import InterviewService
+from backend.infrastructure.database.session import Database
+from backend.infrastructure.database.migration_config import database_url
+from backend.core.errors import ApiError
+from backend.modules.interviews.runtime import InterviewRuntime, ExecutionBlocked
+from backend.modules.interviews.schemas import InterviewAnswer, InterviewDraft
+from backend.modules.interviews.service import InterviewService
 from backend.tests.test_interview_database import InterviewDatabaseTests
 
 
