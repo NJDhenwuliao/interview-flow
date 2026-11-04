@@ -7,7 +7,7 @@ from uuid import uuid4
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
-from backend.modules.answers.schemas import AnswerCreate, AnswerAction, AnswerRevision, AnswerResult
+from backend.modules.answers.schemas import AnswerCreate, GeneralAnswerCreate, AnswerAction, AnswerRevision, AnswerResult
 from backend.modules.references.schemas import ReferenceInput, ReferenceUpdate, PreviewInput
 from backend.modules.references.service import ReferenceService
 from backend.modules.retrieval.service import RetrievalService
@@ -67,6 +67,49 @@ class AnswerDatabaseTests(unittest.TestCase):
         self.assertEqual(self.refs.save(self.ta, changed, key, self.ref["id"])["version_no"], 2)
         self.assertEqual(self.refs.version(self.ta, self.ref["id"], 1)["raw_text"], self.ref["raw_text"])
         self.assert_status(404, lambda: self.sources.remove(self.ta, self.ref["id"], new["row_version"]))
+
+    def test_general_answer_without_references_uses_config_and_remains_private(self):
+        from backend.modules.library.service import get_question
+        with self.db.authenticated(self.ta) as (c, _):
+            version = get_question(c, self.qid)["question_version_id"]
+        payload = GeneralAnswerCreate(question_version_id=version, consent=True)
+        key = uuid4()
+        jid = self.answer_jobs.create(self.ta, self.qid, payload, key)["id"]
+        self.assertEqual(self.answer_jobs.create(self.ta, self.qid, payload, key)["id"], jid)
+        self.assertTrue(self.answer_jobs.detail(self.ta, jid)["dependencies_visible"])
+        job = self.worker("SELECT app.claim_answer()")
+        self.assertEqual(job["answer_mode"], "general")
+        self.assertEqual(job["id"], str(jid))
+        result = {**ANSWER, "limitations": "通用参考，未经资料核验", "sections": [
+            {**s, "evidence": []} for s in ANSWER["sections"]]}
+        self.assertTrue(self.worker("SELECT app.finish_answer(:id,:lease,CAST(:r AS jsonb),'{}',NULL)",
+                                   {"id": jid, "lease": job["lease_token"], "r": json.dumps(result)}))
+        aid = self.answer_jobs.detail(self.ta, jid)["answer_id"]
+        answer = self.answers.detail(self.ta, aid)
+        self.assertEqual(answer["answer_mode"], "general")
+        self.assertEqual(answer["evidence"], [])
+        self.assertTrue(answer["sections"])
+        self.assert_status(404, lambda: self.answers.detail(self.tb, aid))
+        # Unrelated reference deletion must not hide a general answer.
+        self.refs.remove(self.ta, self.ref["id"], self.ref["row_version"])
+        self.assertEqual(self.answers.detail(self.ta, aid)["id"], aid)
+        self.answers.action(self.ta, aid, AnswerAction(row_version=answer["row_version"]))
+        adopted = self.answers.detail(self.ta, aid)
+        revised = self.answers.revise(self.ta, aid, AnswerRevision(row_version=adopted["row_version"],
+                                      reason="个人修订", result=result), uuid4())
+        self.assertEqual(revised["sections"][0]["citations"], [])
+
+    def test_answer_models_have_independent_default_and_worker_support(self):
+        from backend.modules.model_configs.schemas import ModelInput
+        config = self.models.save(self.ta, ModelInput(name="参考答案专用", purpose="answer",
+            provider="openai_compatible", base_url="https://answers.example.com/v1",
+            model="answer-model", api_key="offline-test-key", is_default=True))
+        self.assertTrue(next(m for m in self.models.list(self.ta) if m["id"] == self.model["id"])["is_default"])
+        self.assertNotIn("key_ciphertext", config)
+        self.assertEqual(self.models.list(self.tb), [])
+        self.model = config
+        _, answer = self.generated()
+        self.assertTrue(answer["sections"])
 
     def test_preview_invalidates_on_reference_change(self):
         preview = self.retrieval.preview(self.ta, self.qid, PreviewInput(reference_ids=[self.ref["id"]]))

@@ -158,6 +158,34 @@ class ExtractionHttpTests(unittest.TestCase):
         self.assertEqual(self.client.post(url, json={"consent": True}, headers=self.headers).status_code, 200)
         self.app.state.models.probe.assert_called_once()
 
+    def test_probe_limits_are_per_account_and_rejection_never_calls_model(self):
+        user_id = self.app.state.auth.me.return_value["id"]
+        url = f"/api/v1/model-configs/{uuid4()}/probe"
+        self.app.state.models.probe.return_value = {"ok": True}
+        self.assertEqual(self.client.post(url, json={"consent": True}, headers=self.headers).status_code, 200)
+        self.assertEqual(self.app.state.rates.check.call_args_list, [
+            unittest.mock.call("model-probe", user_id, 10, 60),
+            unittest.mock.call("model-probe-day", user_id, 100, 86400),
+        ])
+        for seconds, side_effect in [
+            ("42", ApiError(429, "RATE_LIMITED", "rate", {"Retry-After": "42"})),
+            ("3600", [None, ApiError(429, "RATE_LIMITED", "rate", {"Retry-After": "3600"})]),
+        ]:
+            with self.subTest(seconds=seconds):
+                self.app.state.models.probe.reset_mock()
+                self.app.state.rates.check.side_effect = side_effect
+                response = self.client.post(url, json={"consent": True}, headers=self.headers)
+                self.assertEqual(response.status_code, 429)
+                self.assertEqual(response.headers["Retry-After"], seconds)
+                self.assertIn(f"{seconds} 秒", response.json()["error"]["message"])
+                self.assertIn("未调用供应商", response.json()["error"]["message"])
+                self.app.state.models.probe.assert_not_called()
+        self.app.state.rates.check.side_effect = ApiError(503, "RATE_SERVICE_UNAVAILABLE", "安全校验服务暂不可用")
+        response = self.client.post(url, json={"consent": True}, headers=self.headers)
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()["error"]["code"], "RATE_SERVICE_UNAVAILABLE")
+        self.app.state.models.probe.assert_not_called()
+
     def test_job_creation_requires_idempotency_and_csrf(self):
         url = f"/api/v1/sources/{uuid4()}/extractions"
         body = {"consent": True, "source_row_version": 1, "model_config_id": str(uuid4())}

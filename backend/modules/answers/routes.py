@@ -4,7 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Header, Query, Request
 
-from backend.modules.answers.schemas import AnswerCreate, AnswerRevision, AnswerAction
+from backend.modules.answers.schemas import AnswerCreate, GeneralAnswerCreate, AnswerRevision, AnswerAction
 from backend.modules.retrieval.schemas import FixedAnswerCreate
 
 Page = Annotated[int, Query(ge=1, le=100000)]
@@ -22,7 +22,7 @@ def answer_router(config):
         request.app.state.rates.check("reference-answer-write", str(user["id"]), 60, 60)
 
     @router.post("/questions/{qid}/answer-jobs", status_code=202)
-    def create_job(qid: UUID, payload: FixedAnswerCreate | AnswerCreate, request: Request, idempotency_key: Key):
+    def create_job(qid: UUID, payload: GeneralAnswerCreate | FixedAnswerCreate | AnswerCreate, request: Request, idempotency_key: Key):
         write(request)
         request.app.state.gateway.vault.cipher()
         return request.app.state.answer_jobs.create(token(request), qid, payload, idempotency_key)

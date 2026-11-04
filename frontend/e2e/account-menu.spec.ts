@@ -9,6 +9,7 @@ async function stubApi(page: Page) {
     const path = new URL(route.request().url()).pathname
     const body = path.endsWith('/auth/me') ? user
       : path.endsWith('/model-configs') || path.endsWith('/embedding-configs') ? []
+        : path.endsWith('/image-imports') ? { items: [], page: 1, has_more: false }
         : path.endsWith('/sources') ? { items: [], page: 1, page_size: 20, total: 0 }
           : path.endsWith('/references') ? { items: [], page: 1, has_more: false } : null
     if (body === null) throw new Error(`Unexpected API request: ${path}`)
@@ -53,7 +54,7 @@ test('desktop and mobile modal layouts fit the viewport and keep the close butto
     await page.getByRole('menuitem', { name: /模型设置/ }).click()
     const dialog = page.getByRole('dialog', { name: '模型设置', exact: true })
     await expect(dialog).toBeVisible()
-    for (const tab of ['聊天模型', 'Embedding · 语义检索', '图片识别']) {
+    for (const tab of ['聊天模型', '参考答案', 'Embedding · 语义检索', '图片识别']) {
       await dialog.getByRole('tab', { name: tab, exact: true }).click()
       expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1), `${tab} at ${width}`).toBe(true)
       const box = await dialog.boundingBox()
@@ -75,4 +76,46 @@ test('legacy settings bookmark opens the modal over the materials page', async (
   await expect(page).toHaveURL(/\/materials$/)
   await page.getByRole('button', { name: '关闭对话框', exact: true }).click()
   await expect(page.getByRole('heading', { name: '我的面经资料', exact: true })).toBeVisible()
+})
+
+test('generic OCR saves arbitrary provider address, model and instruction, then restores editing', async ({ page }) => {
+  let models: Record<string, unknown>[] = []
+  let saved: Record<string, unknown> | undefined
+  await page.route('**/api/v1/**', async route => {
+    const path = new URL(route.request().url()).pathname
+    let body: unknown
+    if (path.endsWith('/auth/me')) body = user
+    else if (path.endsWith('/model-configs') && route.request().method() === 'POST') {
+      saved = route.request().postDataJSON()
+      expect(saved).toMatchObject({
+        recognition_mode: 'openai_ocr', base_url: 'https://inference.example.com/v1',
+        model: 'organization/custom-ocr', ocr_prompt: 'Read the text.',
+      })
+      models = [{ ...saved, api_key: undefined, id: 'ocr-config', key_hint: 'masked', enabled: true, row_version: 1 }]
+      body = models[0]
+    } else if (path.endsWith('/model-configs')) body = models
+    else if (path.endsWith('/embedding-configs')) body = []
+    else if (path.endsWith('/image-imports')) body = { items: [], page: 1, has_more: false }
+    else if (path.endsWith('/sources')) body = { items: [], page: 1, page_size: 20, total: 0 }
+    else throw new Error(`Unexpected OCR settings request ${path}`)
+    await route.fulfill({ json: body })
+  })
+  await page.goto('/settings')
+  const dialog = page.getByRole('dialog', { name: '模型设置', exact: true })
+  await dialog.getByRole('tab', { name: '图片识别', exact: true }).click()
+  await expect(dialog.getByRole('combobox', { name: '识别方式', exact: true })).toHaveValue('openai_ocr')
+  await dialog.getByRole('textbox', { name: '配置名称', exact: true }).last().fill('通用 OCR')
+  await dialog.getByRole('textbox', { name: /^API 基础 URL/ }).fill('https://inference.example.com/v1')
+  await dialog.getByLabel('OCR 模型名称', { exact: true }).fill('organization/custom-ocr')
+  await dialog.getByRole('textbox', { name: /^识别指令/ }).fill('Read the text.')
+  await dialog.getByRole('textbox', { name: 'API Key', exact: true }).last().fill('offline-browser-key')
+  await dialog.getByRole('button', { name: '保存配置', exact: true }).click()
+  await expect(dialog.getByRole('status')).toContainText('已保存')
+  expect(saved).toBeDefined()
+  await dialog.getByRole('button', { name: '编辑', exact: true }).click()
+  await expect(dialog.getByRole('textbox', { name: /^识别指令/ })).toHaveValue('Read the text.')
+  await expect(dialog.getByLabel('API Key （留空保留）', { exact: true })).toHaveValue('')
+  await page.setViewportSize({ width: 360, height: 844 })
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  await page.screenshot({ path: test.info().outputPath('generic-ocr-360.png') })
 })

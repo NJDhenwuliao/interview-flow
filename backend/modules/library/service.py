@@ -36,6 +36,30 @@ QUESTION = """SELECT q.id,q.current_version_id AS question_version_id,q.row_vers
  FROM app.questions q JOIN app.question_versions v ON v.id=q.current_version_id
  WHERE q.status='approved' AND q.deleted_at IS NULL AND app.library_question_visible(q.id)"""
 
+# Listing only needs source counts and classification filters. Loading the full
+# evidence graph here repeats source/identity RLS checks through unrelated detail
+# tables, even though none of their text or metadata is returned by this endpoint.
+LIST_EVIDENCE = """
+ SELECT l.question_id,o.id AS occurrence_id,o.question_origin,d.is_demo
+ FROM app.occurrence_question_links l
+ JOIN app.question_occurrences o ON o.id=l.occurrence_id
+ JOIN app.extraction_jobs j ON j.id=o.extraction_job_id AND j.status='approved'
+ JOIN app.documents d ON d.id=j.document_id AND d.current_version_id=j.document_version_id AND d.deleted_at IS NULL
+ WHERE l.status='accepted' AND l.valid_to IS NULL AND o.review_state='approved' AND o.invalidated_at IS NULL
+"""
+
+
+def filter_evidence(filters):
+    """Avoid the evidence display graph for list/learning/training filters."""
+    if not any(getattr(filters, name) is not None for name in
+               ("company_id", "role_id", "employment", "recruitment")):
+        return LIST_EVIDENCE
+    return f"""SELECT e.*,a.company_id,a.role_id,
+      COALESCE(a.employment,'unknown') AS employment,COALESCE(a.recruitment,'unknown') AS recruitment
+      FROM ({LIST_EVIDENCE}) e LEFT JOIN LATERAL (
+        SELECT company_id,role_id,employment,recruitment FROM app.occurrence_classifications
+        WHERE occurrence_id=e.occurrence_id ORDER BY version_no DESC LIMIT 1) a ON true"""
+
 
 def term(c, workspace, kind, name):
     if not name or not name.strip():
@@ -86,20 +110,23 @@ class LibraryService:
         if filters.demo is not None:
             source_conditions.append("e.is_demo=:demo")
         where = " AND ".join(source_conditions) or "true"
+        evidence = filter_evidence(filters)
         qwhere = " AND v.title ILIKE :search ESCAPE '\\'"
         if filters.kind:
             qwhere += " AND v.question_kind=:kind"
         if filters.topic:
             qwhere += " AND :topic=ANY(v.topic_labels)"
         with self.db.authenticated(token) as (c, _):
-            row = c.execute(text(f"""WITH evidence AS ({EVIDENCE}),
-              matched AS (SELECT * FROM evidence e WHERE {where}),
-              visible AS ({QUESTION}{qwhere} AND EXISTS(SELECT 1 FROM matched m WHERE m.question_id=q.id)),
-              paged AS (SELECT v.*,
-                (SELECT bool_and(e.is_demo) FROM evidence e WHERE e.question_id=v.id) AS is_demo,
-                (SELECT count(*) FROM evidence e WHERE e.question_id=v.id) AS source_count,
-                (SELECT count(*) FROM matched m WHERE m.question_id=v.id) AS matched_source_count
-                FROM visible v ORDER BY created_at DESC,id DESC LIMIT 20 OFFSET :offset)
+            row = c.execute(text(f"""WITH evidence AS ({evidence}),
+              source_counts AS (SELECT e.question_id,bool_and(e.is_demo) AS is_demo,
+                count(*) AS source_count,count(*) FILTER (WHERE {where}) AS matched_source_count
+                FROM evidence e GROUP BY e.question_id),
+              visible AS (SELECT q.*,s.is_demo,s.source_count,s.matched_source_count
+                FROM ({QUESTION}{qwhere}) q JOIN source_counts s ON s.question_id=q.id
+                WHERE s.matched_source_count>0),
+              paged AS (SELECT visible.*,COALESCE((SELECT s.is_favorite FROM app.user_question_states s
+                WHERE s.question_id=visible.id),false) AS is_favorite FROM visible
+                ORDER BY created_at DESC,id DESC LIMIT 20 OFFSET :offset)
               SELECT (SELECT count(*) FROM visible) AS total,
                 COALESCE((SELECT jsonb_agg(to_jsonb(paged) ORDER BY created_at DESC,id DESC) FROM paged),'[]') AS items"""),
                 params).mappings().one()
@@ -116,9 +143,11 @@ class LibraryService:
             return {"id": term(c, who["workspace_id"], payload.kind, payload.name),
                     "kind": payload.kind, "name": payload.name}
 
-    def detail(self, token, qid):
+    def detail(self, token, qid, *, include_sources=True):
         with self.db.authenticated(token) as (c, _):
             result = get_question(c, qid)
+            if not include_sources:
+                return {**result, "sources": [], "sources_has_more": False}
             # Bound response for large merges, full evidence can be paged via sources().
             result["sources"] = [dict(r) for r in c.execute(text(
                 "SELECT * FROM (" + EVIDENCE + ") e WHERE question_id=:id ORDER BY occurrence_id LIMIT 51"),

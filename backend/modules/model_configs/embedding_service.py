@@ -5,7 +5,7 @@ from backend.core.errors import ApiError
 from backend.modules.sources.service import lock_workspace
 
 PUBLIC_FIELDS = """id,name,provider,model,base_url,embedding_space_id,dimensions,request_dimensions,
- key_hint,enabled,row_version,created_at"""
+ key_hint,enabled,is_default,row_version,created_at"""
 
 
 class EmbeddingConfigService:
@@ -23,7 +23,7 @@ class EmbeddingConfigService:
         with self.db.authenticated(token) as (c, who):
             lock_workspace(c, who)
             if config_id:
-                current = c.execute(text("""SELECT row_version,provider,model,base_url,dimensions,request_dimensions
+                current = c.execute(text("""SELECT row_version,provider,model,base_url,dimensions,request_dimensions,is_default
                     FROM app.embedding_configs
                     WHERE id=:id AND deleted_at IS NULL FOR UPDATE"""), {"id": config_id}).mappings().first()
                 if not current:
@@ -39,12 +39,16 @@ class EmbeddingConfigService:
             params = {"w": who["workspace_id"], "u": who["user_id"], "name": payload.name,
                       "secret": encrypted, "hint": f"••••{secret[-4:]}" if secret else None,
                       "provider": payload.provider, "model": payload.model, "url": payload.base_url,
-                      "dims": payload.dimensions, "reqdims": payload.request_dimensions}
+                      "dims": payload.dimensions, "reqdims": payload.request_dimensions,
+                      "default": payload.is_default}
             if config_id:
                 params.update(id=config_id, enabled=payload.enabled)
+                if payload.is_default:
+                    c.execute(text("""UPDATE app.embedding_configs SET is_default=false
+                      WHERE workspace_id=:w AND owner_user_id=:u AND is_default AND id<>:id"""), params)
                 row = c.execute(text(f"""UPDATE app.embedding_configs SET name=:name,
                     key_ciphertext=COALESCE(:secret,key_ciphertext),key_hint=COALESCE(:hint,key_hint),
-                    enabled=:enabled WHERE id=:id RETURNING {PUBLIC_FIELDS}"""), params)
+                    enabled=:enabled,is_default=:default WHERE id=:id RETURNING {PUBLIC_FIELDS}"""), params)
             else:
                 if payload.provider == "siliconflow":
                     space = c.scalar(text("""SELECT id FROM app.embedding_spaces
@@ -54,10 +58,13 @@ class EmbeddingConfigService:
                 if not space:
                     raise ApiError(409, "EMBEDDING_SPACE_UNAVAILABLE", "Embedding 空间尚不可用")
                 params["space"] = space
+                if payload.is_default:
+                    c.execute(text("""UPDATE app.embedding_configs SET is_default=false
+                      WHERE workspace_id=:w AND owner_user_id=:u AND is_default"""), params)
                 row = c.execute(text(f"""INSERT INTO app.embedding_configs
                     (workspace_id,owner_user_id,name,provider,model,base_url,dimensions,request_dimensions,
-                     embedding_space_id,key_ciphertext,key_hint)
-                    VALUES (:w,:u,:name,:provider,:model,:url,:dims,:reqdims,:space,:secret,:hint)
+                     embedding_space_id,key_ciphertext,key_hint,is_default)
+                    VALUES (:w,:u,:name,:provider,:model,:url,:dims,:reqdims,:space,:secret,:hint,:default)
                     RETURNING {PUBLIC_FIELDS}"""), params)
             result = row.mappings().first()
             if not result:
@@ -75,5 +82,5 @@ class EmbeddingConfigService:
                 return
             if row["row_version"] != expected:
                 raise ApiError(409, "VERSION_CONFLICT", "配置已修改，请重新加载")
-            c.execute(text("""UPDATE app.embedding_configs SET enabled=false,deleted_at=now(),
+            c.execute(text("""UPDATE app.embedding_configs SET enabled=false,is_default=false,deleted_at=now(),
                 key_ciphertext=NULL WHERE id=:id"""), {"id": config_id})

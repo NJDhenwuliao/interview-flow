@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { answerApi, answerJobLabels, type ReferenceSummary, type AnswerJob, type AnswerSummary,
   type Answer, type Evidence, type AnswerResult } from '@/services/answerApi'
 import { extractionApi, type ModelConfig } from '@/services/extractionApi'
 import { ApiError } from '@/services/liveApi'
+import { libraryApi } from '@/services/libraryApi'
 import RetrievalPreviewPanel from './RetrievalPreviewPanel.vue'
 import type { RetrievalPreview } from '@/services/retrievalApi'
 import { useModelConfigUpdates, useModelSettings } from '@/composables/useModelSettings'
@@ -16,15 +17,18 @@ const emit = defineEmits<{ ask: [selection: StudySelection] }>()
 const summaries = ref<AnswerSummary[]>([]), answerPage = ref(1), answerMore = ref(false)
 const answer = ref<Answer | null>(null), selectedEvidence = ref<Evidence | null>(null)
 const expanded = ref(false), configuring = ref(false), editing = ref(false)
+const configPanel = ref<HTMLElement>(), configLoading = ref(false), configReady = ref(false)
 const references = ref<ReferenceSummary[]>([]), refPage = ref(1), refMore = ref(false), refSearch = ref('')
 let appliedRefSearch = ''
 const selected = ref<string[]>([]), models = ref<ModelConfig[]>([]), modelId = ref('')
+const useReferences = ref(false)
 const preview = ref<RetrievalPreview | null>(null), consent = ref(false), job = ref<AnswerJob | null>(null)
 const technology = ref(''), techVersion = ref('')
 const busy = ref(false), error = ref(''), notice = ref(''), reason = ref('')
 const revision = ref<AnswerResult>({ coverage: 'complete', limitations: '', sections: [] })
 let revisionBase: Answer | null = null
 let refreshPending = false
+let configurePending = false
 const activity = computed(() => job.value?.status === 'queued' || job.value?.status === 'running')
 let alive = true
 let pollTimer: ReturnType<typeof setTimeout> | null = null
@@ -33,15 +37,16 @@ let detailSequence = 0
 let modelSequence = 0
 async function refreshModels() {
   const sequence = ++modelSequence
-  const configs = await extractionApi.models()
+  let configs = await extractionApi.answerModels()
+  if (!configs.some(c => c.enabled)) configs = await extractionApi.models()
   if (!alive || sequence !== modelSequence) return
   const previous = models.value.find(m => m.id === modelId.value)
   models.value = configs.filter(c => c.enabled)
   const current = models.value.find(c => c.id === modelId.value)
-  if (!current) modelId.value = models.value.find(c => c.is_default)?.id ?? models.value[0]?.id ?? ''
+  modelId.value = models.value.find(c => c.is_default)?.id ?? models.value[0]?.id ?? ''
   if (!current || current.row_version !== previous?.row_version) { consent.value = false; retry = null }
 }
-useModelConfigUpdates('chat', () => {
+useModelConfigUpdates('answer', () => {
   if (configuring.value) void refreshModels().catch(e => { if (alive) error.value = e instanceof Error ? e.message : '模型配置刷新失败' })
 })
 watch(selected, () => { preview.value = null; consent.value = false }, { deep: true })
@@ -79,7 +84,10 @@ async function run(fn: () => Promise<void>) {
       preview.value = null; consent.value = false
       try { await loadAnswers() } catch (e) { if (alive) error.value = e instanceof Error ? e.message : '刷新失败' }
     }
-    if (alive) busy.value = false
+    if (alive) {
+      busy.value = false
+      if (configurePending && configuring.value) { configurePending = false; configure() }
+    }
   }
 }
 async function loadAnswers() {
@@ -98,10 +106,9 @@ async function loadAnswers() {
   if (answer.value) await selectAnswer(answer.value.id)
 }
 async function load() {
-  const jobs = await answerApi.jobs(props.questionId)
+  const [jobs] = await Promise.all([answerApi.jobs(props.questionId), loadAnswers()])
   if (!alive) return
   job.value = jobs.items.find(j => ['queued', 'running'].includes(j.status)) ?? jobs.items[0] ?? null
-  await loadAnswers()
   if (activity.value) schedule()
 }
 function schedule() {
@@ -143,14 +150,25 @@ function expand() {
   }
 }
 function configure() {
+  if (!configuring.value) { configReady.value = false; preview.value = null; consent.value = false; retry = null }
+  configuring.value = true
+  void nextTick(() => configPanel.value?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }))
+  // General generation needs only the current question; references load on demand.
+  if (!useReferences.value) return
+  if (configReady.value || configLoading.value) return
+  if (busy.value) { configurePending = true; notice.value = '正在读取答案状态，生成配置稍后自动展开。'; return }
+  configLoading.value = true
   void run(async () => {
-    const [refs] = await Promise.all([answerApi.references(), refreshModels()])
-    if (!alive) return
-    references.value = refs.items; refPage.value = 1; refMore.value = refs.has_more
-    refSearch.value = ''; appliedRefSearch = ''
-    configuring.value = true; preview.value = null; consent.value = false; retry = null
+    try {
+      const [refs] = await Promise.all([answerApi.references(), refreshModels()])
+      if (!alive) return
+      references.value = refs.items; refPage.value = 1; refMore.value = refs.has_more
+      refSearch.value = ''; appliedRefSearch = ''
+      configReady.value = true; preview.value = null; consent.value = false; retry = null
+    } finally { configLoading.value = false }
   })
 }
+watch(useReferences, value => { preview.value = null; retry = null; if (value) configure() })
 function searchReferences(more = false) {
   void run(async () => {
     if (!more) appliedRefSearch = refSearch.value
@@ -160,7 +178,18 @@ function searchReferences(more = false) {
   })
 }
 function generate() {
-  if (!preview.value || !consent.value || !modelId.value) return
+  if (!useReferences.value) {
+    void run(async () => {
+      const version = props.questionVersionId || (await libraryApi.detail(props.questionId, false)).question_version_id
+      const result = await answerApi.generateGeneral(props.questionId, version, keyFor(['general', props.questionId, version]))
+      if (!alive) return
+      retry = null; configuring.value = false
+      job.value = { id:result.id,status:'queued',row_version:1,error_code:null,usage:{},model:'' }
+      schedule(); notice.value = '正在生成参考答案…'
+    })
+    return
+  }
+  if (!preview.value?.can_generate || !modelId.value) return
   const model = models.value.find(m => m.id === modelId.value)
   if (!model) return
   const body = { preview_id: preview.value.id, preview_hash: preview.value.preview_hash, model_config_id: modelId.value,
@@ -227,9 +256,9 @@ function cite(label: string) { selectedEvidence.value = answer.value?.evidence.f
     <header class="answer-heading"><div><span class="eyebrow">REFERENCE ANSWER</span><h2>参考答案</h2>
       <p class="muted">先独立思考，再查看依据。AI 草稿不是公司官方答案。</p></div>
       <div class="actions"><button class="button secondary" :disabled="busy || !summaries.length" @click="expand">{{ expanded ? '折叠答案' : '展开答案' }}</button>
-        <button class="button primary" :disabled="busy || activity || editing" @click="configure">{{ summaries.length ? '重新生成' : '生成答案' }}</button></div></header>
+        <button class="button primary" :disabled="activity || editing" @click="configure">{{ configLoading ? '加载生成配置…' : summaries.length ? '重新生成' : '生成答案' }}</button></div></header>
     <p v-if="error" class="error-text" role="alert">{{ error }}</p><p v-if="notice" role="status">{{ notice }}</p>
-    <p v-if="!summaries.length && !activity" class="muted">暂无可访问答案。先添加参考资料，再按需生成；展开不会产生模型调用。</p>
+    <p v-if="!summaries.length && !activity" class="muted">还没有参考答案，可直接生成；也可以选择参考资料，让回答附带依据。</p>
     <div v-if="job" class="job-status" role="status">
       <strong>{{ answerJobLabels[job.status] }}</strong><span v-if="job.error_code"> · {{ job.error_code }}</span>
       <span v-if="job.usage.total_tokens != null"> · {{ job.usage.total_tokens }} tokens</span>
@@ -238,13 +267,18 @@ function cite(label: string) { selectedEvidence.value = answer.value?.evidence.f
       <button v-if="activity" class="button secondary" :disabled="busy" @click="cancel">取消任务</button>
       <button class="button secondary" :disabled="busy" @click="run(load)">刷新状态</button>
     </div>
-    <section v-if="configuring" class="generation-config">
-      <h3>选择本次参考范围</h3>
-      <label>模型<select v-model="modelId" :disabled="busy"><option disabled value="">请选择已配置的模型</option><option v-for="model in models" :key="model.id" :value="model.id">{{ model.name }} · {{ model.model }}</option></select></label>
-      <p v-if="models.find(m => m.id === modelId)" class="muted">生成时题目与证据接收地址：{{ models.find(m => m.id === modelId)?.base_url }}/chat/completions</p>
+    <section v-if="configuring" ref="configPanel" class="generation-config" aria-label="生成参考答案">
+      <h3>生成参考答案</h3>
+      <p v-if="!useReferences" class="muted">根据当前题目生成通用参考答案，未经资料核验。</p>
+      <button class="button secondary" @click="openModelSettings">模型设置</button>
+      <label class="reference-option"><input v-model="useReferences" type="checkbox" />使用参考资料（可选）</label>
+      <template v-if="useReferences">
+      <p v-if="configLoading" role="status">正在读取模型与参考资料…</p>
+      <button v-if="!configLoading && !configReady" class="button secondary" :disabled="busy" @click="configure">重新加载配置</button>
+      <p v-if="configReady && !references.length" role="status">还没有参考资料。请先到“管理参考资料”添加技术文档，再回来生成有依据的答案。</p>
+      <p v-if="configReady && !modelId" class="muted">请先配置可用模型。<button class="button secondary" @click="openModelSettings">模型设置</button></p>
       <label>技术名称约束（可选，精确匹配）<input v-model="technology" maxlength="100" :disabled="busy" placeholder="留空表示不限制" /></label>
       <label>技术版本约束（可选，精确匹配）<input v-model="techVersion" maxlength="100" :disabled="busy" placeholder="不推断版本范围兼容性" /></label>
-      <p v-if="!models.length"><button class="button link" @click="openModelSettings">先添加模型配置</button></p>
       <form class="actions" @submit.prevent="searchReferences()"><input v-model="refSearch" placeholder="搜索参考资料" maxlength="120" /><button class="button secondary" :disabled="busy">搜索</button></form>
       <p class="muted">已选 {{ selected.length }}/10。<RouterLink to="/references">管理参考资料</RouterLink>。只发送预览中显示的证据片段。</p>
       <label v-for="ref in references" :key="ref.id" class="reference-option"><input v-model="selected" type="checkbox" :value="ref.id" :disabled="busy || (!selected.includes(ref.id) && selected.length >= 10)" />
@@ -257,9 +291,10 @@ function cite(label: string) { selectedEvidence.value = answer.value?.evidence.f
         <p>找到 {{ preview.evidence.length }} 个片段，共 {{ preview.character_count }} 字符；字符数不是精确 token 估算。</p>
         <p v-if="!preview.can_generate" class="error-text">未找到相关证据。请补充资料，本次不会调用模型。</p>
         <details v-for="e in preview.evidence" :key="e.label"><summary>{{ e.label }} · {{ e.title }} · v{{ e.version_no }}</summary><pre>{{ e.body }}</pre></details>
-        <label class="reference-option"><input v-model="consent" type="checkbox" /><span>同意将题目与上述证据发送给所选模型，可能产生费用</span></label>
       </div>
-      <div class="actions"><button class="button primary" :disabled="busy || !preview?.can_generate || !consent || !modelId" @click="generate">确认生成</button>
+      </template>
+      <p class="muted">点击生成后会使用已配置模型，可能产生费用。</p>
+      <div class="actions"><button class="button primary" :disabled="busy || (useReferences && (!preview?.can_generate || !modelId))" @click="generate">确认生成</button>
         <button class="button secondary" :disabled="busy" @click="configuring = false">关闭配置</button></div>
     </section>
     <section v-if="expanded">
@@ -269,6 +304,7 @@ function cite(label: string) { selectedEvidence.value = answer.value?.evidence.f
         <button v-if="answerMore" class="button secondary" :disabled="busy" @click="moreAnswers">更多版本</button>
       </div>
       <template v-if="answer">
+        <p v-if="answer.answer_mode==='general'" class="muted">通用参考 · 未经资料核验</p>
         <p class="muted">版本 {{ answer.version_no }} · {{ answer.review_state === 'approved' ? '个人已采用' : 'AI / 人工修订草稿' }} · {{ answer.coverage === 'partial' ? '部分覆盖' : '模型声称完整覆盖（未独立核验）' }}</p>
         <p v-if="answer.stale || answer.references_updated" class="error-text">题目或参考资料已有更新，此答案仅供历史对照，请重新生成。</p>
         <form v-if="editing" class="revision-form" @submit.prevent="saveRevision">
@@ -288,11 +324,11 @@ function cite(label: string) { selectedEvidence.value = answer.value?.evidence.f
         </form>
         <div v-else class="answer-reading" :class="{ 'with-evidence': selectedEvidence && !assistantOpen }">
           <div><section v-for="section in answer.sections" :key="section.id" class="answer-section"><h3>{{ section.title }}</h3>
-              <StudySelectableText v-if="questionVersionId && !answer.stale && !answer.references_updated" :text="section.body" :code="section.kind === 'code'"
+              <StudySelectableText v-if="questionVersionId && !answer.stale" :text="section.body" :code="section.kind === 'code'"
                 :anchor="{ question_id: questionId, question_version_id: questionVersionId, anchor_kind: 'answer_section', answer_version_id: answer.id, answer_section_id: section.id }"
                 @ask="emit('ask', $event)" />
               <pre v-else :class="{ code: section.kind === 'code' }">{{ section.body }}</pre>
-              <button v-if="questionVersionId && !answer.stale && !answer.references_updated" class="section-ask"
+              <button v-if="questionVersionId && !answer.stale" class="section-ask"
                 @click="emit('ask', { anchor: { question_id: questionId, question_version_id: questionVersionId, anchor_kind: 'answer_section_whole', answer_version_id: answer.id, answer_section_id: section.id }, text: section.body, intent: 'custom' })">问AI · 这段解释</button>
               <button v-for="citation in section.citations" :key="citation.label" class="citation" @click="cite(citation.label)">[{{ citation.label }}] 查看依据 · 待核对</button>
             </section>
@@ -316,6 +352,7 @@ function cite(label: string) { selectedEvidence.value = answer.value?.evidence.f
 </template>
 
 <style scoped>
+.answer-model-summary{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:16px 18px;background:#edf6f0;border:1px solid #d6e9df;border-radius:10px}.answer-model-summary strong,.answer-model-summary span,.answer-model-summary small{display:block}.answer-model-summary small,.answer-model-summary span{color:var(--muted);font-size:12px;line-height:1.8}.answer-model-summary strong{margin:4px 0;overflow-wrap:anywhere}.answer-model-summary button{flex-shrink:0}
 .answer-panel { margin-top:24px; padding:24px; border:1px solid #dfe5ee; border-radius:16px; background:#fff; }
 .answer-heading,.actions { display:flex; flex-wrap:wrap; gap:12px; align-items:center; }.answer-heading { justify-content:space-between; }
 .job-status { padding:14px; border-radius:10px; background:#f4f6fc; margin:16px 0; }

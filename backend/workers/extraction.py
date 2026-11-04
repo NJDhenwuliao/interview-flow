@@ -58,7 +58,9 @@ def process_image(engine, gateway, storage):
         return True
     result, usage, error = None, {}, None
     try:
-        recognized, usage = gateway.transcribe(job, storage.tiles(job["display_key"]))
+        inputs = (storage.ocr_image(job["display_key"]) if job.get("recognition_mode", "multimodal") != "multimodal"
+                  else storage.tiles(job["display_key"]))
+        recognized, usage = gateway.transcribe(job, inputs)
         result = recognized.model_dump(mode="json")
     except ApiError as exc:
         error, usage = exc.code, getattr(exc, "usage", {})

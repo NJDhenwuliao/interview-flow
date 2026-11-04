@@ -34,13 +34,13 @@ describe('independent embedding settings', () => {
     vi.mocked(retrievalApi.saveConfig).mockResolvedValue({
       id:'e', name:'我的配置', provider:'siliconflow', model:'Qwen', embedding_space_id:'s',
       base_url:'https://api.siliconflow.cn/v1', dimensions:1024, request_dimensions:true,
-      key_hint:'***', enabled:true, row_version:1,
+      key_hint:'***', enabled:true, is_default:true, row_version:1,
     })
     await wrapper.find('form').trigger('submit'); await flushPromises()
     expect(retrievalApi.saveConfig).toHaveBeenCalledWith({
       name:'我的配置', provider:'openai_compatible', base_url:'https://api.siliconflow.cn/v1',
       model:'Qwen/Qwen3-Embedding-0.6B', dimensions:1024, request_dimensions:true,
-      api_key:'offline-secret',
+      is_default:true, api_key:'offline-secret',
     }, undefined)
     expect(wrapper.find<HTMLInputElement>('input[type=password]').element.value).toBe('')
     expect(wrapper.text()).toContain('未调用外部服务')

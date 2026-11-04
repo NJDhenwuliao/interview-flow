@@ -81,7 +81,7 @@ watch(
                 answerOpen ? '收起参考答案' : '展开参考答案'
               }}</button
             ><RouterLink
-              :to="{ path: '/interviews/new', query: { question: question.id } }"
+              :to="{ path: '/training/new', query: { question: question.id } }"
               class="button primary compact"
               ><AppIcon name="Play" :size="13" />发起练习</RouterLink
             >

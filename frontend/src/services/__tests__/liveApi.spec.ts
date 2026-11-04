@@ -44,4 +44,15 @@ describe('live API contract', () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('network')))
     await expect(liveApi.sources(1, '')).rejects.toThrow('network')
   })
+
+  it('preserves a rate limit wait time and ignores malformed retry headers', async () => {
+    for (const [header, seconds] of [['42', 42], ['not-a-duration', null], ['0', null]] as const) {
+      const fetcher = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+        error: { code: 'RATE_LIMITED', message: '测试次数过多' },
+      }), { status: 429, headers: { 'Retry-After': header } }))
+      vi.stubGlobal('fetch', fetcher)
+      await expect(liveApi.me()).rejects.toMatchObject({ status: 429, retryAfter: seconds })
+      expect(fetcher).toHaveBeenCalledTimes(1)
+    }
+  })
 })

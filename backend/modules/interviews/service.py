@@ -12,7 +12,7 @@ from backend.modules.sources.service import lock_workspace
 
 PUBLIC = """id,mode,status,row_version,question_limit,followup_limit,call_count,retry_count,
  report_status,end_reason,error_code,blocked_stage,current_item_id,plan_hash,plan_origin,
- started_at,finished_at,created_at,updated_at,model_config_id,config_version,settings"""
+ started_at,finished_at,created_at,updated_at,model_config_id,config_version,settings,policy_version"""
 
 
 def chat_config(c, cid, version):
@@ -113,8 +113,8 @@ class InterviewService:
                 "description": payload.target.description, "target": payload.target.model_dump_json()})
             c.execute(text("""INSERT INTO app.interview_sessions(id,workspace_id,owner_user_id,target_profile_version_id,
               settings,mode,question_limit,followup_limit,model_config_id,config_version,embedding_config_id,
-              embedding_config_version,client_request_id,request_hash)
-              VALUES(:id,:w,:u,:v,CAST(:settings AS jsonb),:mode,:n,:f,:m,:mv,:e,:ev,:key,:hash)"""), {
+              embedding_config_version,client_request_id,request_hash,policy_version)
+              VALUES(:id,:w,:u,:v,CAST(:settings AS jsonb),:mode,:n,:f,:m,:mv,:e,:ev,:key,:hash,'training_policy_v1')"""), {
                 "id": sid, "w": who["workspace_id"], "u": who["user_id"], "v": version,
                 "settings": payload.model_dump_json(), "mode": payload.mode, "n": payload.question_limit,
                 "f": payload.followup_limit, "m": payload.model_config_id, "mv": payload.model_config_version,
@@ -156,7 +156,8 @@ class InterviewService:
                 value["current_item"] = dict(item)
                 if not item["available"]:
                     value["current_item"]["prompt_text"] = ""
-        value["maximum_chat_calls"] = 2 + value["question_limit"]*(1+value["followup_limit"]) + value["retry_count"]
+        base = 1 if value.get("policy_version") == "training_policy_v1" else 2
+        value["maximum_chat_calls"] = base + value["question_limit"]*(1+value["followup_limit"]) + value["retry_count"]
         return value
 
     def detail(self, token, sid):
@@ -170,7 +171,7 @@ class InterviewService:
             output = []
             for item in sorted(data["plans"], key=lambda x: x["ordinal"]):
                 row = {"ordinal": item["ordinal"], "depth": item["depth"], "state": item["state"]}
-                if value["mode"] == "training" or value["status"] == "completed":
+                if value["status"] != "cancelled":
                     candidate = next(x for x in data["candidates"] if x["id"] == item["candidate_id"])
                     if candidate["available"]:
                         title = c.execute(text("SELECT title,topic_labels FROM app.question_versions WHERE id=:v"),

@@ -45,7 +45,7 @@ async function submit() {
     <section class="auth-intro">
       <div class="brand"><span class="brand-mark"><AppIcon name="SquareTerminal" /></span><span>InterviewFlow<small>把每一次面试，变成下一次的准备。</small></span></div>
       <div><span class="eyebrow">YOUR PRIVATE INTERVIEW LIBRARY</span><h1>积累真实经历，<br />准备下一次机会。</h1><p>从一篇面经开始，保留原文、整理版本。<br />你的资料，只属于你的个人空间。</p><div class="auth-points"><span><AppIcon name="ShieldCheck" />个人资料隔离</span><span><AppIcon name="FileText" />正文版本留存</span></div></div>
-      <small class="muted">当前开放文本资料管理；AI 整理与模拟面试将在后续接入。</small>
+      <small class="muted">整理面经、管理个人题库，使用学习助手和题库训练巩固理解。</small>
     </section>
     <section class="auth-card">
       <span class="eyebrow">{{ registering ? 'CREATE YOUR WORKSPACE' : 'WELCOME BACK' }}</span>

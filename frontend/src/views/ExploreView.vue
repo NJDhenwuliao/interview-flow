@@ -280,7 +280,7 @@ function goPage(value: number) {
                 </button>
               </div>
               <RouterLink
-                :to="{ path: '/interviews/new', query: { question: row.question.id } }"
+                :to="{ path: '/training/new', query: { question: row.question.id } }"
                 class="practice-link"
                 ><AppIcon name="Play" :size="13" />发起练习<AppIcon name="ArrowRight" :size="13"
               /></RouterLink>

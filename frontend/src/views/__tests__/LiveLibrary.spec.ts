@@ -8,7 +8,7 @@ import { ApiError } from '@/services/liveApi'
 vi.mock('@/services/libraryApi', async (original) => {
   const actual = await original<typeof import('@/services/libraryApi')>()
   return { ...actual, libraryApi: {
-    list: vi.fn(), terms: vi.fn(), detail: vi.fn(), history: vi.fn(), duplicates: vi.fn(), edit: vi.fn(),
+    list: vi.fn(), terms: vi.fn(), detail: vi.fn(), sources: vi.fn(), history: vi.fn(), duplicates: vi.fn(), edit: vi.fn(),
   } }
 })
 afterEach(() => { vi.clearAllMocks(); vi.unstubAllGlobals() })
@@ -29,11 +29,29 @@ async function render(path: string) {
   return { wrapper, router }
 }
 describe('live targeted library pages', () => {
+  it('shows saved favorite state on each question card', async () => {
+    vi.mocked(libraryApi.list).mockResolvedValue({ items: [{ ...sample(), is_favorite: true }], total: 1, page: 1, has_more: false })
+    vi.mocked(libraryApi.terms).mockResolvedValue([])
+    const { wrapper } = await render('/explore')
+    expect(wrapper.find('[aria-label="取消收藏"]').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.find('[aria-label="取消收藏"]').text()).toBe('已收藏')
+    wrapper.unmount()
+  })
+  it('renders the question without waiting for management data', async () => {
+    vi.mocked(libraryApi.detail).mockResolvedValue(sample())
+    const { wrapper } = await render('/explore/questions/q')
+    expect(libraryApi.detail).toHaveBeenCalledWith('q', false)
+    expect(wrapper.find('.question-reading-card').text()).toContain('原始标准题')
+    expect(libraryApi.history).not.toHaveBeenCalled()
+    expect(libraryApi.duplicates).not.toHaveBeenCalled()
+    expect(libraryApi.sources).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
   it('restores URL filters and does not apply draft filters when paging', async () => {
     vi.mocked(libraryApi.list).mockResolvedValue({ items: [], total: 25, page: 2, has_more: false })
     vi.mocked(libraryApi.terms).mockResolvedValue([])
     const { wrapper, router } = await render('/explore?employment=unknown&demo=false&page=2')
-    expect(libraryApi.list).toHaveBeenLastCalledWith(expect.objectContaining({ employment: 'unknown', demo: 'false' }), 2, expect.any(AbortSignal))
+    expect(libraryApi.list).toHaveBeenLastCalledWith(expect.objectContaining({ employment: 'unknown', demo: 'false' }), 2, expect.any(AbortSignal), false)
     await wrapper.find('input').setValue('未应用的搜索')
     await wrapper.findAll('button').find(b => b.text() === '上一页')!.trigger('click')
     await flushPromises()

@@ -141,6 +141,22 @@ class InterviewDatabaseTests(unittest.TestCase):
         self.s = self.service.answer(self.ta, self.s["id"], self.s["current_item_id"],
              InterviewAnswer(row_version=self.s["row_version"], body=text_body), uuid4())
 
+    def test_new_training_starts_without_plan_confirmation(self):
+        self.setup_interview(mode="training")
+        self.assertEqual(self.s["policy_version"], "training_policy_v1")
+        self.assertEqual(self.s["maximum_chat_calls"], 2)
+        self.action("prepare", consent=True)
+        for _ in range(4):
+            self.tick()
+            self.s = self.service.detail(self.ta, self.s["id"])
+            if self.s["status"] == "waiting_user":
+                break
+        self.assertEqual(self.s["status"], "waiting_user")
+        self.assertEqual(self.s["plan_origin"], "training_rules")
+        self.assertEqual(self.fake.calls, [])
+        self.assertEqual(self.s["call_count"], 0)
+        self.assertTrue(self.service.plan(self.ta, self.s["id"])["items"][0]["title"])
+
     def test_full_graph_restart_and_simulation_feedback_gating(self):
         self.start()
         sid = self.s["id"]

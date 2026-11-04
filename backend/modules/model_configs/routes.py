@@ -7,6 +7,11 @@ from fastapi import APIRouter, Query, Request
 
 from backend.modules.model_configs.schemas import ModelInput, ModelUpdate
 from backend.core.schemas import PaidConsent
+from backend.core.errors import ApiError
+
+
+PROBE_MINUTE_LIMIT = 10
+PROBE_DAY_LIMIT = 100
 
 
 def chat_router(config):
@@ -40,8 +45,20 @@ def chat_router(config):
 
     @router.post("/model-configs/{config_id}/probe")
     def probe(config_id: UUID, payload: PaidConsent, request: Request):
-        write(request, "model-probe", 3, 60)
-        write(request, "model-probe-day", 20, 86400)
+        try:
+            write(request, "model-probe", PROBE_MINUTE_LIMIT, 60)
+            write(request, "model-probe-day", PROBE_DAY_LIMIT, 86400)
+        except ApiError as error:
+            if error.status != 429:
+                raise
+            seconds = error.headers.get("Retry-After", "60")
+            raise ApiError(
+                429, "RATE_LIMITED",
+                f"模型测试达到本站限额，请在 {seconds} 秒后重试。"
+                f"当前账号所有模型共用每分钟 {PROBE_MINUTE_LIMIT} 次、每天 {PROBE_DAY_LIMIT} 次测试额度；"
+                "失败的测试也计次。本次已拦截，未调用供应商。",
+                error.headers,
+            ) from None
         return request.app.state.models.probe(token(request), config_id)
 
     return router

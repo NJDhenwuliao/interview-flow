@@ -29,6 +29,7 @@ export interface AnswerResult { coverage: 'complete' | 'partial'; limitations: s
 export interface AnswerSummary {
   id: string; version_no: number; row_version: number; review_state: string
   is_current: boolean; stale: boolean; references_updated: boolean; created_at: string
+  answer_mode?: 'general' | 'grounded'
 }
 export interface Answer extends AnswerSummary {
   coverage: 'complete' | 'partial'; limitations: string; revision_reason: string | null
@@ -57,6 +58,8 @@ export const answerApi = {
   preview: (id: string, reference_ids: string[], technology = '', tech_version = '') => request<AnswerPreview>(`/questions/${id}/answer-preview`, { method: 'POST', body: { reference_ids, technology, tech_version } }),
   generate: (id: string, body: { preview_id: string; preview_hash: string; model_config_id: string; model_config_version: number; consent: true }, key: string) =>
     request<{ id: string }>(`/questions/${id}/answer-jobs`, { method: 'POST', body, key }),
+  generateGeneral: (id: string, question_version_id: string, key: string) =>
+    request<{ id: string }>(`/questions/${id}/answer-jobs`, { method:'POST', body:{ mode:'general', question_version_id, consent:true }, key }),
   jobs: (id: string, page = 1) => request<Page<AnswerJob>>(`/questions/${id}/answer-jobs?page=${page}`),
   job: (id: string) => request<AnswerJob>(`/answer-jobs/${id}`),
   cancel: (job: AnswerJob) => request<{ status: string }>(`/answer-jobs/${job.id}/cancel`, { method: 'POST', body: { row_version: job.row_version } }),

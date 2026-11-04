@@ -126,6 +126,30 @@ class StudyDatabaseTests(unittest.TestCase):
         self.assertFalse(self.worker("SELECT app.finish_study(:id,:lease,CAST(:r AS jsonb),'{}',NULL)",
             {"id": self.jid, "lease": claim["lease_token"], "r": json.dumps(RESULT)}))
 
+    def test_stream_progress_is_visible_only_during_execution_and_cleared_on_completion(self):
+        self.setup_study(); self.preview(); self.send()
+        claim = self.worker("SELECT app.claim_study()")
+        self.assertEqual(claim["id"], str(self.jid))
+        self.worker("SELECT app.mark_study_started(:id,:lease)",
+                    {"id": self.jid, "lease": claim["lease_token"]})
+        output = "## 概念解释\n\n流式内容"
+        self.assertTrue(self.worker(
+            "SELECT app.study_progress(:id,:lease,:output)",
+            {"id": self.jid, "lease": claim["lease_token"], "output": output},
+        ))
+        self.assertEqual(self.study.progress(self.ta, self.jid)["text"], output)
+
+        self.assertTrue(self.worker(
+            "SELECT app.finish_study(:id,:lease,CAST(:r AS jsonb),'{}',NULL)",
+            {"id": self.jid, "lease": claim["lease_token"], "r": json.dumps(RESULT)},
+        ))
+        self.assertEqual(self.study.progress(self.ta, self.jid)["status"], "publishing")
+        self.assertEqual(self.study.progress(self.ta, self.jid)["text"], output)
+        self.assertTrue(self.worker("SELECT app.publish_study(:id)", {"id": self.jid}))
+        progress = self.study.progress(self.ta, self.jid)
+        self.assertEqual(progress["status"], "succeeded")
+        self.assertEqual(progress["text"], "")
+
     def test_delete_impact_and_independent_note(self):
         self.setup_study(); self.preview(mode="general"); self.send()
         general = {**RESULT, "mode": "general", "sections": [{**RESULT["sections"][0], "evidence": []}]}

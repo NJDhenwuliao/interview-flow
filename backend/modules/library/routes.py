@@ -32,8 +32,8 @@ def library_router(config):
         return request.app.state.library.create_term(token(request), payload)
 
     @router.get("/questions/{qid}")
-    def question(qid: UUID, request: Request):
-        return request.app.state.library.detail(token(request), qid)
+    def question(qid: UUID, request: Request, include_sources: bool = True):
+        return request.app.state.library.detail(token(request), qid, include_sources=include_sources)
 
     @router.get("/questions/{qid}/sources")
     def question_sources(qid: UUID, request: Request, page: Annotated[int, Query(ge=1, le=100000)] = 1):

@@ -28,7 +28,7 @@ const items: { path: string; title: string; icon: string; planned?: boolean }[] 
   { path: '/extractions', title: '整理与审核', icon: 'FileText' },
   { path: '/explore', title: '个人题库', icon: 'BookOpen' },
   { path: '/references', title: '参考资料', icon: 'FileText' },
-  { path: '/interviews', title: '模拟面试', icon: 'UsersRound' },
+  { path: '/training', title: '题库训练', icon: 'UsersRound' },
   { path: '/learning', title: '学习中心', icon: 'ChartNoAxesCombined' },
 ]
 let channel: BroadcastChannel | null = null
@@ -73,7 +73,7 @@ onBeforeUnmount(() => {
   <div v-else class="app-shell">
     <button v-if="menu" class="nav-backdrop" aria-label="关闭导航" @click="menu = false" />
     <aside :class="['sidebar', { 'is-open': menu }]">
-      <RouterLink to="/workspace" class="brand"><span class="brand-mark"><AppIcon name="SquareTerminal" /></span><span>InterviewFlow<small>面经与面试工作台</small></span></RouterLink>
+      <RouterLink to="/workspace" class="brand"><span class="brand-mark"><AppIcon name="SquareTerminal" /></span><span>InterviewFlow<small>面经与学习工作台</small></span></RouterLink>
       <div class="nav-caption">个人工作空间</div>
       <nav class="main-nav" aria-label="主导航">
         <RouterLink v-for="item in items" :key="item.path" :to="item.path" :class="{ active: route.path.startsWith(item.path) }" @click="menu = false">

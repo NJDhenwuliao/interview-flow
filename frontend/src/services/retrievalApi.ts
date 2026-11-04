@@ -5,7 +5,7 @@ export type RetrievalStrategy = 'keyword' | 'vector' | 'hybrid'
 export interface EmbeddingConfig {
   id: string; name: string; provider: string; model: string; base_url: string
   dimensions: number; request_dimensions: boolean; embedding_space_id: string
-  key_hint: string; enabled: boolean; row_version: number
+  key_hint: string; enabled: boolean; is_default: boolean; row_version: number
 }
 export interface IndexJob {
   id: string; status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'invalidated'

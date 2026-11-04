@@ -35,7 +35,7 @@ const mastered = computed(
         </p>
       </div>
       <RouterLink
-        :to="active ? `/interviews/${active.id}` : '/explore/questions/Q-101'"
+        :to="active ? `/training/${active.id}` : '/explore/questions/Q-101'"
         class="button primary"
         >{{ active ? '继续面试' : '继续学习' }}<AppIcon name="ArrowRight" :size="15"
       /></RouterLink>
@@ -77,14 +77,14 @@ const mastered = computed(
       <section>
         <div class="section-title">
           <h2>最近面试</h2>
-          <RouterLink to="/interviews"
+          <RouterLink to="/training"
             >查看全部<AppIcon name="ChevronRight" :size="13"
           /></RouterLink>
         </div>
         <RouterLink
           v-for="s in store.data.sessions.slice(0, 3)"
           :key="s.id"
-          :to="`/interviews/${s.id}`"
+          :to="`/training/${s.id}`"
           class="task-row"
           ><span class="task-icon blue"><AppIcon name="UsersRound" /></span>
           <div>
@@ -96,7 +96,7 @@ const mastered = computed(
         <div v-if="!store.data.sessions.length" class="small-empty">
           <AppIcon name="UsersRound" :size="30" />
           <h3>还没有面试记录</h3>
-          <RouterLink to="/interviews/new" class="button secondary">开始第一场练习</RouterLink>
+          <RouterLink to="/training/new" class="button secondary">开始第一场练习</RouterLink>
         </div>
       </section>
     </div>

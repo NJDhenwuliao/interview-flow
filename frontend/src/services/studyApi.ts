@@ -27,6 +27,7 @@ export interface StudyJob {
   id: string; thread_id: string; row_version: number; status: string; error_code: string | null
   available: boolean; can_retry: boolean; usage: Record<string, number>; model_name: string
 }
+export interface StudyProgress { status: string; available: boolean; text: string; reasoning_summary?: string }
 export interface StudyPreview {
   id: string; thread_id: string; thread_version: number; preview_hash: string
   question: string; intent: StudyIntent; mode: 'grounded' | 'general'; expires_at: string
@@ -49,6 +50,20 @@ export const studyApi = {
   send: (id: string, body: unknown, key: string) => request<{ receipt: StudyReceipt }>(`/study/threads/${id}/messages`, { method: 'POST', body, key }),
   retry: (id: string, body: unknown, key: string) => request<{ receipt: StudyReceipt }>(`/study/jobs/${id}/retry`, { method: 'POST', body, key }),
   job: (id: string) => request<StudyJob>(`/study/jobs/${id}`),
+  stream: (id: string, onProgress: (progress: StudyProgress) => void, onDone?: () => void) => {
+    const source = new EventSource(`/api/v1/study/jobs/${id}/stream`, { withCredentials: true })
+    source.onmessage = event => {
+      try {
+        const value = JSON.parse(event.data) as StudyProgress
+        onProgress(value)
+        if (!['queued', 'running', 'publishing'].includes(value.status)) {
+          source.close()
+          onDone?.()
+        }
+      } catch { /* Ignore malformed progress events; durable job polling remains active. */ }
+    }
+    return () => source.close()
+  },
   cancel: (job: StudyJob, key: string) => request(`/study/jobs/${job.id}/cancel`, { method: 'POST', body: { row_version: job.row_version }, key }),
   saveNote: (msg: StudyMessage, body: string, key: string) => request<{ receipt: StudyReceipt }>(`/study/messages/${msg.id}/note`, { method: 'POST', body: { row_version: msg.row_version, body }, key }),
   independent: (id: string, row_version: number, body: string, key: string) => request(`/study/notes/${id}/independent`, { method: 'POST', body: { row_version, body }, key }),

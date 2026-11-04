@@ -1,6 +1,7 @@
 import { ref } from 'vue'
 import { defineStore } from 'pinia'
 import { ApiError, liveApi, type CurrentUser } from '@/services/liveApi'
+import { invalidateLibraryCache } from '@/services/libraryCache'
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<CurrentUser | null>(null)
@@ -9,6 +10,7 @@ export const useAuthStore = defineStore('auth', () => {
   let pending: Promise<void> | null = null
   let generation = 0
   function clear() {
+    invalidateLibraryCache()
     generation++
     user.value = null
     checked.value = true
@@ -38,6 +40,7 @@ export const useAuthStore = defineStore('auth', () => {
     return pending
   }
   function accept(value: CurrentUser) {
+    invalidateLibraryCache()
     generation++
     user.value = value
     checked.value = true

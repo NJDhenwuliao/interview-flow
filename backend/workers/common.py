@@ -13,5 +13,10 @@ def verify_worker(engine):
         if role["name"] != "interviewflow_worker" or any(role[k] for k in (
                 "rolsuper", "rolbypassrls", "rolcreatedb", "rolcreaterole", "inherited", "owns_tables")):
             raise RuntimeError("Worker requires the restricted interviewflow_worker role")
-        if c.scalar(text("SELECT version_num FROM public.alembic_version")) != HEAD:
-            raise RuntimeError("Apply pending migrations first")
+        revision = c.scalar(text("SELECT version_num FROM public.alembic_version"))
+        if revision != HEAD:
+            raise RuntimeError(
+                f"数据库版本不匹配：当前 {revision}，代码要求 {HEAD}。"
+                "请停止 API/Worker，备份核验后执行前向迁移，再重新启动；"
+                "操作说明见 backend/DATABASE.md。"
+            )

@@ -9,6 +9,7 @@ from backend.modules.library.service import get_question
 
 ANSWER = """SELECT v.id,v.answer_set_id,v.version_no,v.question_id,v.question_version_id,v.generation_job_id,
  v.parent_version_id,v.revision_reason,v.coverage,v.limitations,v.review_state,v.created_at,
+ (SELECT j.answer_mode FROM app.answer_generation_jobs j WHERE j.id=v.generation_job_id) AS answer_mode,
  a.row_version,a.current_version_id,(v.id=a.current_version_id) AS is_current,
  (v.question_version_id<>q.current_version_id) AS stale,
  EXISTS(SELECT 1 FROM app.answer_job_sources js JOIN app.documents d ON d.id=js.document_id
@@ -71,7 +72,7 @@ class AnswerService:
                 raise ApiError(409, "VERSION_CONFLICT", "答案集合已变化，请保留草稿重新加载")
             labels = {e["label"]: e["chunk_id"] for e in original["evidence"]}
             try:
-                validate_citations(payload.result, set(labels))
+                validate_citations(payload.result, set(labels), general=original.get("answer_mode") == "general")
             except ValueError:
                 raise ApiError(422, "INVALID_CITATION", "引用不属于原答案证据范围") from None
             # Withdrawn versions are hidden by RLS; max must also account for hidden history.

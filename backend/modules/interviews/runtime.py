@@ -67,7 +67,8 @@ class InterviewRuntime:
             raise ExecutionBlocked("MODEL_CONFIG_CHANGED", kind)
         model_snapshot = {k: config[k] for k in ("id", "name", "provider", "model", "base_url")}
         model_snapshot["row_version"] = s["config_version"]
-        prompt = (ASSETS/"prompts"/f"interview_{kind}_v1.txt").read_text(encoding="utf-8")
+        prefix = "training" if s.get("policy_version") == "training_policy_v1" else "interview"
+        prompt = (ASSETS/"prompts"/f"{prefix}_{kind}_v1.txt").read_text(encoding="utf-8")
         messages = [
             {"role": "system", "content": prompt+"\nJSON Schema:\n"+json.dumps(schema.model_json_schema(), ensure_ascii=False)},
             {"role": "user", "content": json.dumps(content, ensure_ascii=False, default=str)},
@@ -115,27 +116,13 @@ class InterviewRuntime:
             raise ExecutionBlocked("INPUT_VERSION_CHANGED", "plan")
         required = set(s["settings"]["target"]["topics"])
         available.sort(key=lambda q: (-len(set(q["topics"]) & required), q["id"]))
-        # Freeze all eligible candidates in SQL, but send a bounded planning window.
-        available = available[:40]
-        def validate(plan):
-            if len(plan.items) != s["question_limit"] or any(str(p.candidate_id) not in {q["id"] for q in available} for p in plan.items):
-                raise ValueError("Plan outside SQL candidates")
-            return plan
-        try:
-            call = self._model("plan", "plan:v1", {
-                "target": s["settings"]["target"], "question_limit": s["question_limit"],
-                "candidates": available}, InterviewPlan, 2000, validate)
-            plan, origin = call["result"], "model"
-        except ExecutionBlocked as exc:
-            if exc.code != "INTERVIEW_MODEL_INVALID":
-                raise
-            # Invalid output has a deterministic local fallback, never a paid repair.
-            depth = "tradeoffs" if (s["settings"]["target"].get("required_experience_months") or 0)>=36 else "principles"
-            plan = {"items": [{"candidate_id": q["id"], "depth": depth,
-                              "reason": "依据目标标签匹配与稳定排序选择；模型计划无效，使用规则计划"}
-                             for q in available[:s["question_limit"]]]}
-            origin = "rule_fallback"
-        self.step("plan", **plan, hash=digest(plan), origin=origin)
+        # Training uses a reproducible question queue. Do not pay a model to
+        # invent a simulated interview plan from questions already selected.
+        depth = "tradeoffs" if (s["settings"]["target"].get("required_experience_months") or 0)>=36 else "principles"
+        plan = {"items": [{"candidate_id": q["id"], "depth": depth,
+                          "reason": "按训练范围与知识点匹配排序，题目来自已保存的题库"}
+                         for q in available[:s["question_limit"]]]}
+        self.step("plan", **plan, hash=digest(plan), origin="training_rules")
 
     def evidence(self, snap):
         s, item = snap["session"], snap["current_item"]
@@ -244,7 +231,7 @@ class InterviewRuntime:
                 # Publish and checkpoint before another activation advances the topic.
                 return False
             timed_out = snap["elapsed_seconds"] >= s["settings"]["minutes"]*60
-            if evaluation and evaluation["action"] == "finish":
+            if evaluation and evaluation["action"] == "finish" and s.get("policy_version") != "training_policy_v1":
                 self.step("covered", skipped=False)
                 self.step("close", reason="model_finish")
                 return True
