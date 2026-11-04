@@ -33,6 +33,10 @@ export function imageStatus(j: ImageImport) {
 
 export function imageErrorMessage(code: string): string {
   return ({
+    OCR_PROTOCOL_MISMATCH: '此前所选 OCR 协议与服务不匹配。请按供应商文档编辑识别方式；图片对话接口选择“通用 OCR”。旧失败记录不会自动重试。',
+    OCR_INVALID_RESPONSE: 'OCR 返回格式与所选协议不符，或转录超过 20000 字符。请检查 OCR 服务类型及接口地址。',
+    OCR_REQUEST_FAILED: 'OCR 服务未接受请求，请检查接口协议、服务地址与供应商额度。',
+    OCR_INPUT_INVALID: 'OCR 图片输入不符合要求，请重新选择图片或检查识别配置。',
     RECOGNITION_INVALID: '图片模型返回的内容未通过转录格式校验，旧记录未保存具体失败类型。请先检查图片模型的 JSON 输出能力，避免连续重试。',
     RECOGNITION_INVALID_JSON: '图片模型未返回完整有效的 JSON 转录。已兼容完整的 JSON 代码块；纯文本、说明文字或不完整的 JSON 仍无法入库，请检查模型的结构化输出能力。',
     RECOGNITION_INVALID_FIELDS: '模型返回了 JSON，但字段不符合要求：text 应为文字，warnings 应为文字数组，schema_version 应为 1，且不能包含额外字段。',

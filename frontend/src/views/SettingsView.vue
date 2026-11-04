@@ -128,7 +128,7 @@ async function remove() {
           <p>
             题库、收藏、笔记与文字面试演示可在未连接模型时使用。真实问答、自动评分与 OCR 暂不可用。
           </p>
-          <RouterLink to="/interviews/new" class="button link"
+          <RouterLink to="/training/new" class="button link"
             >返回面试配置<AppIcon name="ArrowRight" :size="14"
           /></RouterLink>
         </div>

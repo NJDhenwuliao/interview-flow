@@ -31,13 +31,17 @@ def process_one(engine, gateway):
         return True
     result, usage, error = None, {}, None
     try:
-        prompt = PROMPTS_ROOT.joinpath("answer_v1.txt").read_text(encoding="utf-8")
+        general = job.get("answer_mode") == "general"
+        evidence = job.get("evidence") or []
+        prompt = PROMPTS_ROOT.joinpath("answer_general_v1.txt" if general else "answer_v1.txt").read_text(encoding="utf-8")
         content, usage = gateway.call(job, [
             {"role": "system", "content": prompt+"\nJSON Schema:\n"+json.dumps(AnswerResult.model_json_schema(), ensure_ascii=False)},
-            {"role": "user", "content": json.dumps({"question": job["title"], "evidence": job["evidence"]}, ensure_ascii=False)},
+            {"role": "user", "content": json.dumps({"question": job["title"], "evidence": evidence}, ensure_ascii=False)},
         ])
-        answer = AnswerResult.model_validate_json(content)
-        validate_citations(answer, {e["label"] for e in job["evidence"]})
+        answer = AnswerResult.model_validate_json(content, context={"general": general})
+        validate_citations(answer, {e["label"] for e in evidence}, general=general)
+        if general:
+            answer.limitations = ("通用参考答案，未经外部资料核验。" + answer.limitations)[:2000]
         result = answer.model_dump(mode="json")
     except ApiError as exc:
         error = exc.code

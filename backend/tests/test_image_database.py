@@ -9,7 +9,7 @@ import unittest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from backend.core.errors import ApiError
-from backend.modules.extraction.schemas import ExtractionResult, ReviewInput
+from backend.modules.extraction.schemas import ExtractionCreate, ExtractionResult, ReviewInput
 from backend.modules.model_configs.schemas import ModelInput
 from backend.modules.image_imports.schemas import ImageImportCreate, ImageRetry
 from backend.infrastructure.storage.images import LocalImageStorage
@@ -37,8 +37,8 @@ class ImageDatabaseTests(unittest.TestCase):
         self.vision = self.models.save(self.ta, ModelInput(name="视觉", purpose="vision", provider="openai_compatible",
             base_url="https://api.example.com/v1", model="vision-test", api_key="offline-key", is_default=True))
 
-    def image_import(self, count=1, mode="automatic", key=None):
-        assets = [self.images.upload(self.ta, sample_image(40 + n, 80), uuid4())["id"] for n in range(count)]
+    def image_import(self, count=1, mode="automatic", key=None, offset=0):
+        assets = [self.images.upload(self.ta, sample_image(40 + n + offset, 80), uuid4())["id"] for n in range(count)]
         payload = ImageImportCreate(title="自编图片面经", asset_ids=assets, vision_config_id=self.vision["id"],
             chat_config_id=self.model["id"], vision_config_version=self.vision["row_version"],
             chat_config_version=self.model["row_version"], consent=True, same_post_ack=True,
@@ -80,6 +80,28 @@ class ImageDatabaseTests(unittest.TestCase):
         self.images.remove_asset(self.ta, aid)
         self.assert_status(404, lambda: self.images.asset(self.ta, aid))
         self.assert_status(410, lambda: self.images.upload(self.ta, sample_image(), key))
+
+    def test_ocr_protocol_is_leased_and_provenance_is_persisted(self):
+        from backend.modules.model_configs.schemas import ModelUpdate
+        for index, (mode, version) in enumerate((
+            ("paddleocr", "paddleocr-general-v1"), ("mistral_ocr", "mistral-ocr-v1"),
+            ("openai_ocr", "openai-ocr-v1"),
+        )):
+            self.vision = self.models.save(self.ta, ModelUpdate(
+                name="OCR", purpose="vision", recognition_mode=mode, provider="openai_compatible",
+                base_url="https://ocr.example.com/v1", model="ocr-test", ocr_prompt="Read the text.",
+                row_version=self.vision["row_version"], is_default=True), self.vision["id"])
+            self.assertEqual(self.vision["ocr_prompt"], "Read the text.")
+            jid, _ = self.image_import(mode="review", offset=10 * (index + 1))
+            claim = self.recognize("独立的 OCR 面经 " + mode, ["请核对"])
+            self.assertEqual(claim["recognition_mode"], mode)
+            self.assertEqual(claim["ocr_prompt"], "Read the text.")
+            self.assertEqual(claim["model"], "ocr-test")
+            self.assertEqual(self.c.scalar(text(
+                "SELECT prompt_version FROM app.image_recognition_results WHERE item_id=:id"),
+                {"id": claim["id"]}), version)
+            self.assertEqual(self.images.detail(self.ta, jid)["status"], "extracting")
+            self.assertEqual(self.models.list(self.tb), [])
 
     def test_automatic_publish_unknown_fields_and_true_provenance(self):
         # Existing source fixture has the same text; remove it before import dedup.
@@ -143,6 +165,34 @@ class ImageDatabaseTests(unittest.TestCase):
         self.assertEqual(detail["duplicate_document_id"], self.source["id"])
         self.assertIsNone(self.worker("SELECT app.claim_extraction()"))
         self.assertEqual(self.sources.list(self.ta, 1, 20, "")["total"], 1)
+
+    def test_duplicate_source_can_be_reorganized_after_previous_job_was_cancelled(self):
+        self.sources.remove(self.ta, self.source["id"], self.source["row_version"])
+        first_import_id, _ = self.image_import()
+        self.recognize(SOURCE)
+        first = self.images.detail(self.ta, first_import_id)
+        self.assertEqual(first["status"], "extracting")
+        document_id = first["document_id"]
+        cancelled_id = first["extraction_job_id"]
+        self.assertIsNotNone(document_id)
+        self.assertIsNotNone(cancelled_id)
+
+        current_import = self.images.detail(self.ta, first_import_id)
+        self.images.cancel(self.ta, first_import_id, current_import["row_version"])
+        self.assertEqual(self.jobs.detail(self.ta, cancelled_id)["status"], "cancelled")
+
+        duplicate_id, _ = self.image_import()
+        self.recognize(SOURCE)
+        duplicate = self.images.detail(self.ta, duplicate_id)
+        self.assertEqual(duplicate["error_code"], "SOURCE_DUPLICATE")
+        self.assertEqual(duplicate["duplicate_document_id"], document_id)
+
+        source = self.sources.detail(self.ta, document_id)
+        resumed_id = self.jobs.create(self.ta, document_id, ExtractionCreate(
+            consent=True, model_config_id=self.model["id"],
+            source_row_version=source["row_version"]), uuid4())["id"]
+        self.assertNotEqual(str(resumed_id), str(cancelled_id))
+        self.assertEqual(self.jobs.detail(self.ta, resumed_id)["status"], "queued")
 
     def test_partial_failure_retry_preserves_success_and_batches(self):
         jid, _ = self.image_import(count=2, mode="review")

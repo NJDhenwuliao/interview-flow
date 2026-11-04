@@ -6,7 +6,7 @@ from backend.core.config import Settings
 from backend.core.errors import ApiError
 from backend.core.security import token_hash, valid_token
 
-HEAD = "0021_study_assistant"
+HEAD = "0026_general_answers"
 
 
 class Database:
@@ -31,8 +31,13 @@ class Database:
               WHERE n.nspname='app' AND r.rolname=current_user)"""))
             if inherited or owner:
                 raise RuntimeError("API role must not inherit roles or own application tables")
-            if connection.scalar(text("SELECT version_num FROM public.alembic_version")) != HEAD:
-                raise RuntimeError("Apply pending Alembic migrations before starting the API")
+            revision = connection.scalar(text("SELECT version_num FROM public.alembic_version"))
+            if revision != HEAD:
+                raise RuntimeError(
+                    f"数据库版本不匹配：当前 {revision}，代码要求 {HEAD}。"
+                    "请停止 API/Worker，备份核验后执行前向迁移，再重新启动；"
+                    "操作说明见 backend/DATABASE.md。"
+                )
 
     @contextmanager
     def anonymous(self):

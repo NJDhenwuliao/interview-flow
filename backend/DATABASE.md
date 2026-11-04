@@ -1,6 +1,10 @@
 # InterviewFlow 数据库运行说明
 
-> 2026-10-04 状态更新：当前代码及用户5432库为 `0021_study_assistant`，93张app表。新增选词学习助手七表、笔记来源关联、固定证据/命令/任务与失效传播；不新增Worker。备份和恢复核查见 [本机运行配置](../docs/local-runtime-setup.md)，学习助手验收见README第16节。
+> 2026-11-04：代码和本机业务5432库均为 `0026_general_answers`（93张app表）。隔离0026及6项SQL验证通过后，已备份完整解码、完成业务0025→0026及重复upgrade；93表原有列摘要一致，全部ENABLE/FORCE RLS、0未验证约束及窄权限核验通过。详见[第12轮交接](../docs/iteration-12-question-bank-training.md)及[本机运行配置](../docs/local-runtime-setup.md)。API/Worker尚未由本轮重启。
+
+2026-11-04用户已持续授权每轮迭代完成相应迁移。0026现已部署，无需再次执行补迁移脚本。维护工具保留备份/连接/版本守卫；显式指定PID选项仅可断开同库同用户无打开事务的pgAdmin空闲连接。管理员密码只通过本机窗口交互使用、进程结束恢复环境；未改运行密码或模型主密钥，未调用模型。
+
+> 2026-10-04 历史状态：当时代码及用户5432库为 `0021_study_assistant`，93张app表。新增选词学习助手七表、笔记来源关联、固定证据/命令/任务与失效传播；不新增Worker。备份和恢复核查见 [本机运行配置](../docs/local-runtime-setup.md)，学习助手验收见README第16节。
 
 2026-10-12目录更新：运行连接位于 `infrastructure/database/session.py`，管理员迁移配置位于 `infrastructure/database/migration_config.py`，管理脚本实现位于 `cli/`；旧管理模块入口仍兼容。Alembic环境导入已同步，历史revision内容不变，本轮未连接、备份或升级用户库。目录导航见 [后端结构说明](../docs/backend-structure.md)。
 
@@ -9,7 +13,7 @@
 本机数据库：`localhost:5432`，数据库名严格保留大小写 `InterviewFlow`，UTF-8。
 历史验证环境：PostgreSQL 18.3、pgvector 0.8.5、Python 3.13.5。当前已实现 Redis 限流/健康检查代码；7B浏览器已使用真实Redis测试DB15，未做停启故障测试。
 
-按照根目录 `SQL_Desgin.md` 第21节分阶段实施，迁移到0021后共 **93张app业务表**，另有 `public.alembic_version`：
+按照根目录 `SQL_Desgin.md` 第21节分阶段实施，0025业务库为 **93张app业务表**，另有 `public.alembic_version`。0022—0025只增加字段、函数和索引，不新增业务表：
 
 | 迁移 | 范围 |
 | --- | --- |
@@ -34,6 +38,11 @@
 | `0019_learning_reviews`（用户库已执行） | 4张review_tasks/review_attempts/learning_commands/learning_interview_links表；复用学习状态/笔记/事件表；事件序列与学习revision、RLS/窄写函数、归并及面试删除来源解除 |
 | `0020_learning_guards`（用户库已执行） | 空值及来源ID守卫、本地上午排期、完成状态/版本关系约束、整批幂等回执；不新增表 |
 | `0021_study_assistant`（用户库已执行） | 七张study线程/消息/预览/证据/任务/引用/命令表，笔记来源关联、RLS/窄任务函数、失效及删除传播 |
+| `0022_import_model_settings`（2026-10-16用户库已执行） | answer用途独立默认；recognition_mode及OCR约束；Worker领取协议和识别版本；保留RLS与原窄函数权限，不新增表 |
+| `0023_openai_ocr`（2026-10-16用户库已执行） | 增加供应商无关的OpenAI兼容图片对话OCR、可配置识别指令和协议版本；保留0022旧协议兼容，不新增表 |
+| `0024_study_stream_progress`（2026-10-29业务库已执行） | 学习助手部分回答及受限读写函数；不新增表 |
+| `0025_default_embedding_config`（2026-10-29业务库已执行） | 每个个人空间最多一个启用的默认Embedding配置；不新增表 |
+| `0026_general_answers`（2026-11-04业务库已执行） | 可选资料的general答案模式、答案依赖/发布守卫；新题库训练自动开始及预算，不新增表 |
 
 `agent_runtime` 仍为空私有Schema。LangGraph 1.2.12采用官方BaseCheckpointSaver契约的受限适配，业务表为app.interview_checkpoints与interview_checkpoint_writes，保存typed全snapshot和pending writes；没有伪造官方PostgresSaver内部表，也不向Worker授予Schema建表权。
 
@@ -99,7 +108,7 @@ try {
 
 ## 后续扩展与限制
 
-当前代码和用户5432库head为 `0021_study_assistant`（93张app表），启动以 `README.md` 第16节及本机配置为准。0010—0012是历史4A增量，后续4B、兼容端点、图片、面试和7A学习均已前向升级；详细历史范围见顶部迁移表。
+当前代码及用户5432库head均为 `0026_general_answers`（93张app表），0026已部署。后续业务变更先隔离验证、备份核验，再执行前向revision，禁止修改已部署迁移。0010—0012是历史4A增量；详细历史范围见顶部迁移表。
 
 技术参考资料更新保留旧引用版本；移除时通过依赖RLS阻止派生答案读取。答案任务事实在PostgreSQL，Redis仅短期唤醒。详细设计见 `../docs/iteration-4a-answers.md` 及 `../SQL_Desgin.md` 24.10节。
 
@@ -130,3 +139,17 @@ try {
 0021新增七表并给learning_notes增加source_study_message_id/source_mode。所有新表ENABLE/FORCE RLS、同owner复合FK；API只窄写，Worker只领取/开始/完成/发布/sweep，不直接读取消息或凭据。每线程一个活动任务，命令键和正式消息唯一，模型结果先持久化再发布。
 
 2026-10-04助手备份完整解码后升级0020→0021及重复验证，原86表原列内容不变，93表全部RLS、0未验证约束。备份前缀InterviewFlow-before-0021-20261004-155254，SHA及核查报告见[7B实现](../docs/iteration-7b-study-assistant.md)。0021已部署，不得原地改写。
+
+## 0023业务部署核验（2026-10-16）
+
+停止原API/Worker并确认无其他数据库连接后，执行maintenance_upgrade先备份及完整解码，再升级/重复并审计。93表原列内容一致、全部ENABLE/FORCE RLS、0未验证约束；Worker没有凭据表SELECT，图片领取函数仍有EXECUTE。原API及Worker登录/角色/版本检查通过，随后使用原本机环境恢复API和三个Worker，/health/live、/health/ready均200（数据库/Redis正常）。没有向用户库写入测试夹具或主动调用供应商。
+
+归档InterviewFlow-before-0023-20261016-221706.dump及同前缀审计/验证记录保存在.local-backups并Git忽略；SHA-256 d928cc8f5c087d0cd6e2078074214a72d5f5a6f5eb10def9f2f0277b2800025e。本轮未恢复演练，密码/主密钥保持原值。0023已部署，后续追加迁移，不可原地改写。
+
+## 0024/0025业务迁移（2026-10-29）
+
+0024增加学习助手有界流式输出字段及受限读写函数；0025为个人空间Embedding配置增加默认标记及唯一默认索引，均不新增业务表。
+
+业务库迁移前归档 `.local-backups/InterviewFlow-before-0025-20261029-231744.dump`，SHA-256 `bee62364b39405e6fe84a3c19309c239257bbac800ec9e0572c08d6e3d3e347b`。归档完整解码后，隔离PostgreSQL及业务库均执行0023→0025和重复upgrade。业务审计前后93表原有列的行数及内容摘要一致，RLS全部ENABLE/FORCE，未验证约束为0。Worker未获得模型凭据表或学习正文的直接SELECT，学习窄任务函数权限保留。没有做真实归档恢复演练，也没有更改数据库运行密码或模型主密钥。
+
+迁移后API/Worker未由本轮重启或健康检查。隔离实例已停止，数据目录和审计文件保留。后续启动前确认进程状态，避免重复启动。

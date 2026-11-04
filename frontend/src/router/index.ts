@@ -50,13 +50,13 @@ const router = createRouter({
       meta: { title: '面经整理与审核' },
     },
     {
-      path: '/interviews',
+      path: '/training', alias: '/interviews',
       component: isMock ? () => import('@/views/InterviewsView.vue') : () => import('@/views/LiveInterviewsView.vue'),
-      meta: { title: '面试练习' },
+      meta: { title: '题库训练' },
     },
-    { path: '/interviews/new', component: isMock ? () => import('@/views/InterviewsView.vue') : () => import('@/views/LiveInterviewSetupView.vue'), meta: { title: '创建面试' } },
-    { path: '/interviews/:id/report', component: isMock ? () => import('@/views/InterviewsView.vue') : () => import('@/views/LiveInterviewReportView.vue'), meta: { title: '面试复盘' } },
-    { path: '/interviews/:id', component: isMock ? () => import('@/views/InterviewsView.vue') : () => import('@/views/LiveInterviewSessionView.vue'), meta: { title: '面试会话' } },
+    { path: '/training/new', alias: '/interviews/new', component: isMock ? () => import('@/views/InterviewsView.vue') : () => import('@/views/LiveInterviewSetupView.vue'), meta: { title: '创建训练' } },
+    { path: '/training/:id/report', alias: '/interviews/:id/report', component: isMock ? () => import('@/views/InterviewsView.vue') : () => import('@/views/LiveInterviewReportView.vue'), meta: { title: '训练复盘' } },
+    { path: '/training/:id', alias: '/interviews/:id', component: isMock ? () => import('@/views/InterviewsView.vue') : () => import('@/views/LiveInterviewSessionView.vue'), meta: { title: '训练会话' } },
     {
       path: '/:pathMatch(.*)*',
       component: () => import('@/views/NotFoundView.vue'),

@@ -1,7 +1,11 @@
 from typing import Annotated
 from uuid import UUID
 
+import asyncio
+import json
+
 from fastapi import APIRouter, Header, Query, Request
+from fastapi.responses import StreamingResponse
 
 from backend.modules.study.schemas import StudyAnchor, StudyPreviewInput, StudySend, StudyVersion, StudyNote, StudyDelete
 
@@ -52,6 +56,30 @@ def study_router(config):
     @router.get("/jobs/{jid}")
     def job(jid: UUID, request: Request):
         return request.app.state.study.job(token(request), jid)
+
+    @router.get("/jobs/{jid}/stream")
+    async def stream(jid: UUID, request: Request):
+        session = token(request)
+        initial = await asyncio.to_thread(request.app.state.study.progress, session, jid)
+
+        async def events():
+            previous = None
+            value = initial
+            while not await request.is_disconnected():
+                payload = json.dumps(value, ensure_ascii=False)
+                if payload != previous:
+                    yield f"data: {payload}\n\n"
+                    previous = payload
+                if value["status"] not in ("queued", "running", "publishing"):
+                    break
+                await asyncio.sleep(0.25)
+                if await request.is_disconnected():
+                    break
+                value = await asyncio.to_thread(request.app.state.study.progress, session, jid)
+
+        return StreamingResponse(events(), media_type="text/event-stream", headers={
+            "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no",
+        })
 
     @router.post("/jobs/{jid}/retry", status_code=202)
     def retry(jid: UUID, payload: StudySend, request: Request, idempotency_key: Key):

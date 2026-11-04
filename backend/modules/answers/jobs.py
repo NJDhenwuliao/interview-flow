@@ -1,6 +1,7 @@
 from sqlalchemy import text
 
-from backend.modules.answers.schemas import PROMPT_VERSION
+from backend.modules.answers.schemas import PROMPT_VERSION, GeneralAnswerCreate
+from backend.modules.library.service import get_question
 from backend.core.errors import ApiError
 from backend.modules.references.service import digest
 from backend.modules.retrieval.service import preview
@@ -29,17 +30,31 @@ class AnswerJobService:
                     raise ApiError(410, "ANSWER_INPUT_REMOVED", "任务依赖已移除，不能重复创建")
                 return {"id": previous["id"]}
             fixed = isinstance(payload, FixedAnswerCreate)
-            inputs = fixed_preview(c, payload.preview_id, require_ready=True) if fixed else preview(c, qid, payload)
+            general = isinstance(payload, GeneralAnswerCreate)
+            if general:
+                question = get_question(c, qid)
+                if question["question_version_id"] != payload.question_version_id:
+                    raise ApiError(409, "VERSION_CONFLICT", "题目已修改，请刷新后生成")
+                inputs = {"question_id": qid, "question_version_id": question["question_version_id"],
+                          "sources": [], "evidence": [], "retrieval_version": "general-v1",
+                          "preview_hash": digest([str(qid), str(question["question_version_id"]), "general-v1"])}
+            else:
+                inputs = fixed_preview(c, payload.preview_id, require_ready=True) if fixed else preview(c, qid, payload)
             if str(inputs["question_id"]) != str(qid):
                 raise ApiError(409, "PREVIEW_QUESTION_MISMATCH", "预览不属于当前题目")
-            if inputs["preview_hash"] != payload.preview_hash:
+            if not general and inputs["preview_hash"] != payload.preview_hash:
                 raise ApiError(409, "PREVIEW_CHANGED", "题目或资料已变化，请重新预览并确认")
-            if not inputs["evidence"]:
+            if not general and not inputs["evidence"]:
                 raise ApiError(422, "NO_EVIDENCE", "没有找到相关证据，不会调用模型")
-            config = c.execute(text("""SELECT * FROM app.model_configs
-              WHERE id=:id AND enabled AND deleted_at IS NULL AND purpose='chat'"""), {"id": payload.model_config_id}).mappings().first()
+            if general:
+                config = c.execute(text("""SELECT * FROM app.model_configs
+                  WHERE enabled AND deleted_at IS NULL AND purpose IN ('answer','chat')
+                  ORDER BY (purpose='answer') DESC,is_default DESC,created_at,id LIMIT 1""")).mappings().first()
+            else:
+                config = c.execute(text("""SELECT * FROM app.model_configs
+                  WHERE id=:id AND enabled AND deleted_at IS NULL AND purpose IN ('chat','answer')"""), {"id": payload.model_config_id}).mappings().first()
             if not config:
-                raise ApiError(404, "MODEL_NOT_FOUND", "模型配置不可用")
+                raise ApiError(404, "MODEL_NOT_FOUND", "请先在设置中添加一个可用的答案或聊天模型")
             if fixed and config["row_version"] != payload.model_config_version:
                 raise ApiError(409, "VERSION_CONFLICT", "答案模型配置已修改，请重新确认")
             if c.scalar(text("""SELECT id FROM app.answer_generation_jobs WHERE question_id=:q
@@ -50,12 +65,13 @@ class AnswerJobService:
                 raise ApiError(429, "ANSWER_BUDGET_LIMIT", "最多5个活动答案任务、24小时30次提交，失败和取消也计入")
             jid = c.scalar(text("""INSERT INTO app.answer_generation_jobs
               (workspace_id,owner_user_id,question_id,question_version_id,model_config_id,config_version,
-               provider,model,client_request_id,payload_hash,preview_hash,prompt_version,retrieval_version,retrieval_preview_id)
-              VALUES(:w,:u,:q,:v,:config,:cv,:provider,:model,:key,:hash,:preview,:prompt,:retrieval,:pid) RETURNING id"""),
+               provider,model,client_request_id,payload_hash,preview_hash,prompt_version,retrieval_version,retrieval_preview_id,answer_mode)
+              VALUES(:w,:u,:q,:v,:config,:cv,:provider,:model,:key,:hash,:preview,:prompt,:retrieval,:pid,:mode) RETURNING id"""),
               {"w": who["workspace_id"], "u": who["user_id"], "q": qid, "v": inputs["question_version_id"],
                "config": config["id"], "cv": config["row_version"], "provider": config["provider"], "model": config["model"],
-               "key": key, "hash": hashed, "preview": inputs["preview_hash"], "prompt": PROMPT_VERSION,
-               "retrieval": inputs["retrieval_version"], "pid": payload.preview_id if fixed else None})
+               "key": key, "hash": hashed, "preview": inputs["preview_hash"], "prompt": "answer_general_v1" if general else PROMPT_VERSION,
+               "retrieval": inputs["retrieval_version"], "pid": payload.preview_id if fixed else None,
+               "mode": "general" if general else "grounded"})
             for source in inputs["sources"]:
                 c.execute(text("""INSERT INTO app.answer_job_sources(workspace_id,job_id,document_id,document_version_id)
                   VALUES(:w,:j,:document_id,:document_version_id)"""), {**source, "w": who["workspace_id"], "j": jid})

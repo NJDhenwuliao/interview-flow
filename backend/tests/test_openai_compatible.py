@@ -34,6 +34,70 @@ class OpenAICompatibleTests(unittest.TestCase):
             config, [{"role": "user", "content": "test"}])
         self.assertEqual(content, '{"ok":true}')
 
+    def test_chat_stream_reports_only_content_deltas_and_usage(self):
+        events = [
+            {"choices": [{"delta": {"reasoning_content": "private", "reasoning_summary": "公开摘要"}, "finish_reason": None}]},
+            {"choices": [{"delta": {"content": '{"sections":['}, "finish_reason": None}]},
+            {"choices": [{"delta": {"content": '{"title":"解释","body":"内容"}'}, "finish_reason": None}]},
+            {"choices": [], "usage": {"total_tokens": 7}},
+        ]
+        # Keep the payload valid for the OpenAI-compatible choices envelope.
+        def handle(request):
+            self.assertTrue(json.loads(request.content)["stream"])
+            body = "".join(f"data: {json.dumps(event)}\n\n" for event in events)
+            body += 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'
+            body += "data: [DONE]\n\n"
+            return httpx.Response(200, content=body, headers={"content-type": "text/event-stream"})
+        config = {"provider": "openai_compatible", "base_url": "https://api.example.com/v1",
+                  "model": "my-chat-model", "key_ciphertext": self.secret}
+        deltas, summaries = [], []
+        content, usage = ModelGateway(self.vault, httpx.MockTransport(handle)).call(
+            config, [{"role": "user", "content": "test"}], on_delta=deltas.append, on_reasoning_summary=summaries.append)
+        self.assertEqual(content, '{"sections":[{"title":"解释","body":"内容"}')
+        self.assertEqual("".join(deltas), content)
+        self.assertEqual(usage["total_tokens"], 7)
+        self.assertEqual(summaries, ["公开摘要"])
+        self.assertNotIn("private", content)
+
+    def test_chat_stream_bounds_non_data_frames(self):
+        body = b"x" * 262145
+        handler = lambda _: httpx.Response(200, content=body, headers={"content-type": "text/event-stream"})
+        config = {"provider": "openai_compatible", "base_url": "https://api.example.com/v1",
+                  "model": "my-chat-model", "key_ciphertext": self.secret}
+        with self.assertRaises(ApiError) as raised:
+            ModelGateway(self.vault, httpx.MockTransport(handler)).call(
+                config, [{"role": "user", "content": "test"}], on_delta=lambda _: None)
+        self.assertEqual(raised.exception.code, "MODEL_RESPONSE_TOO_LARGE")
+
+    def test_stream_envelope_overhead_does_not_count_as_answer_size(self):
+        # Real services repeat ids, model names and other metadata per token.
+        event = {"id": "x"*100, "model": "model-identifier"*4,
+                 "choices": [{"delta": {"content": "字"}, "finish_reason": None}]}
+        body = ("data: " + json.dumps(event) + "\n\n") * 2000
+        self.assertGreater(len(body.encode()), 262144)
+        body += 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+        handler = lambda _: httpx.Response(200, content=body, headers={"content-type": "text/event-stream"})
+        config = {"provider": "openai_compatible", "base_url": "https://api.example.com/v1",
+                  "model": "test", "key_ciphertext": self.secret}
+        deltas = []
+        result, _ = ModelGateway(self.vault, httpx.MockTransport(handler)).call(
+            config, [], on_delta=deltas.append)
+        self.assertEqual(result, "字"*2000)
+        self.assertEqual(''.join(deltas), result)
+
+    def test_stream_accepts_json_response_without_resending(self):
+        calls = []
+        def handler(request):
+            calls.append(request)
+            return httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {"content": "answer"}}]})
+        config = {"provider": "openai_compatible", "base_url": "https://api.example.com/v1",
+                  "model": "test", "key_ciphertext": self.secret}
+        deltas = []
+        result, _ = ModelGateway(self.vault, httpx.MockTransport(handler)).call(config, [], on_delta=deltas.append)
+        self.assertEqual(result, 'answer')
+        self.assertEqual(deltas, ['answer'])
+        self.assertEqual(len(calls), 1)
+
     def test_custom_embedding_can_omit_dimensions_and_enforces_output(self):
         def handle(request):
             self.assertEqual(str(request.url), "https://api.example.com/v1/embeddings")

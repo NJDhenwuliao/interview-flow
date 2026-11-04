@@ -126,13 +126,13 @@ describe('account menu and model settings dialog', () => {
   it('keeps the Embedding draft across tab switches and protects non-secret form changes', async () => {
     const { wrapper } = await render()
     await open(wrapper)
-    await wrapper.findAll('[role=tab]')[1]!.trigger('click')
+    await wrapper.findAll('[role=tab]').find(t => t.text().includes('Embedding'))!.trigger('click')
     await wrapper.find('.embedding-settings input').setValue('新的语义检索配置')
     await wrapper.findAll('[role=tab]')[0]!.trigger('click')
     await wrapper.find('button[aria-label="关闭对话框"]').trigger('click')
     expect(wrapper.find('dialog[open]').exists()).toBe(true)
     expect(window.confirm).toHaveBeenCalledTimes(1)
-    await wrapper.findAll('[role=tab]')[1]!.trigger('click')
+    await wrapper.findAll('[role=tab]').find(t => t.text().includes('Embedding'))!.trigger('click')
     expect(wrapper.find<HTMLInputElement>('.embedding-settings input').element.value).toBe('新的语义检索配置')
   })
 

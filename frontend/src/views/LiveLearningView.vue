@@ -36,7 +36,7 @@ async function load() {
     else if (tab.value==='favorites') favorites.value=list.items as typeof favorites.value
     else if (tab.value==='notes') notes.value=list.items as LearningNote[]
     else { events.value=list.items as LearningEvent[]; cursors.value[page.value]=list.next_cursor || undefined }
-  } catch (e) { if (active && g===generation && !signal.aborted) { loadError.value=String(e); tasks.value=[];favorites.value=[];notes.value=[];events.value=[];overview.value=undefined } }
+  } catch (e) { if (active && g===generation && !signal.aborted) { loadError.value=e instanceof Error?e.message:'学习记录读取失败'; tasks.value=[];favorites.value=[];notes.value=[];events.value=[];overview.value=undefined } }
   finally { if (active && g===generation) loading.value=false }
 }
 watch([tab,view],()=>{ page.value=1;selected.value=[];cursors.value=[undefined];void load() },{immediate:true})
@@ -79,7 +79,7 @@ async function remove(x:typeof unavailable.value[number]) {
   const r=await run(['remove',x],key=>learningApi.write(`/unavailable/${x.kind}/${x.id}/remove`,{row_version:x.row_version},key))
   if(r)await load()
 }
-function practice() { void router.push({path:'/interviews/new',query:{question_ids:selected.value.join(','),...libraryQuery(applied.value)}}) }
+function practice() { void router.push({path:'/training/new',query:{question_ids:selected.value.join(','),...libraryQuery(applied.value)}}) }
 </script>
 <template><div class="page learning-center">
   <div class="page-title"><div><div class="eyebrow">RECALL · REFLECT · RETURN</div><h1>学习中心</h1><p>把一次练习，变成持续积累。自评与回忆记录由你主动确认。</p></div><RouterLink to="/explore" class="button secondary">去题库学习</RouterLink></div>
@@ -92,7 +92,7 @@ function practice() { void router.push({path:'/interviews/new',query:{question_i
   <template v-else>
     <article v-for="item in (tab==='reviews'||tab==='favorites'?columns:[])" :key="item.id" class="learning-card">
       <div class="card-heading"><input type="checkbox" :checked="selected.includes('question_id' in item?item.question_id:item.id)" :disabled="selected.length>=10&&!selected.includes('question_id' in item?item.question_id:item.id)" :aria-label="'选择 '+item.title" @change="select('question_id' in item?item.question_id:item.id)" /><RouterLink :to="'/explore/questions/'+('question_id' in item?item.question_id:item.id)"><h2>{{item.title}}</h2></RouterLink></div>
-      <div v-if="'due_at' in item" class="task-meta"><span>{{learningDate(item.due_at)}}</span><span>{{item.status==='paused'?'已暂停':'待复习'}}</span><span>{{item.auto_continue?'完成后继续排期':'本轮结束后停止'}}</span><span>{{item.origin==='manual'?'手动加入':item.origin==='spaced_review'?'规则排期':'面试复盘'}}</span></div>
+      <div v-if="'due_at' in item" class="task-meta"><span>{{learningDate(item.due_at)}}</span><span>{{item.status==='paused'?'已暂停':'待复习'}}</span><span>{{item.auto_continue?'完成后继续排期':'本轮结束后停止'}}</span><span>{{item.origin==='manual'?'手动加入':item.origin==='spaced_review'?'规则排期':'训练复盘'}}</span></div>
       <p v-if="'due_at' in item" class="muted">{{masteryLabels[item.self_assessment||'unstudied']}} <template v-if="item.last_recall_grade">· 上次：{{gradeLabels[item.last_recall_grade]}}</template></p>
       <div v-if="'due_at' in item" class="card-actions"><template v-if="item.needs_reconfirmation"><span class="notice">题目已改版，需确认后开始</span><button class="button primary" @click="scheduling={task:item,action:'rebase'}">按新版重新安排</button></template><button v-else-if="item.status==='pending'" class="button primary" :disabled="busy" @click="start(item)">开始复习</button><button v-if="item.status==='paused'" class="button secondary" @click="scheduling={task:item,action:'resume'}">恢复</button><button v-else class="button secondary" :disabled="busy" @click="action(item,'pause')">暂停</button><button class="button secondary" @click="scheduling={task:item,action:'reschedule'}">改期</button><button class="button secondary" :disabled="busy" @click="action(item,'configure')">{{item.auto_continue?'关闭续排':'开启续排'}}</button><button class="button secondary" :disabled="busy" @click="action(item,'cancel')">移除</button></div>
       <p v-else class="muted">{{masteryLabels[item.self_assessment]}}</p>

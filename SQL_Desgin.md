@@ -1,7 +1,7 @@
 # InterviewFlow 数据库设计
 
 > 版本：v1.0 设计草案；日期：2026-09-07。
-> 状态：详细目标设计；2026-10-04实际代码与本机InterviewFlow均为0021、93张app业务表，7A学习中心与7B-1选词助手已实施。未落地模块仍是规划，具体增量见第24.6—24.16节及 `backend/DATABASE.md`。
+> 状态：详细目标设计；当前代码与本机InterviewFlow均为0025、93张app业务表，7A学习中心、7B-1选词助手及0024—0025增量已实施。未落地模块仍是规划，历史增量见第24节及 `backend/DATABASE.md`。
 > 范围：PostgreSQL 关系模型、pgvector 检索存储、权限隔离、历史版本、可靠执行、统计口径及需求演进。
 > 文件名按用户指定保留为 `SQL_Desgin.md`。本文是数据库详细设计的权威入口，产品边界仍以根目录 `codex.md` 为准。
 
@@ -1379,3 +1379,26 @@ API只有受RLS控制的读取与固定学习函数执行权；七张学习表EN
 同owner/空间/题目复合FK、命令键唯一、每线程活动任务唯一、正式助手消息/初始导出笔记唯一；API只窄写函数，Worker只任务函数，全表ENABLE/FORCE RLS。模型结果先持久化再发布，未知不自动收费重发；撤回/删除清正文及linked笔记，独立笔记保留。保守失效范围与限额见[实际实现](docs/iteration-7b-study-assistant.md)。
 
 0021已备份核验后部署到5432，原86表原列摘要不变；以后修复追加revision，不改已部署迁移。真正流式、全站聊天及长期画像继续后置。
+
+### 24.17 2026-10-15 实施补充：0022录入模型设置
+
+model_configs用途约束扩展为chat/vision/answer，已有按owner、空间、purpose的默认唯一索引继续适用。新增recognition_mode，默认multimodal；仅vision允许paddleocr/mistral_ocr。API仅增加该列UPDATE权；Worker仍通过窄函数领取配置和记录结果，不新增凭据表直接读权。识别结果prompt_version显式区分三种协议，旧记录不改写。总表数93。
+
+参考答案页面自动采用默认answer配置；旧chat API与任务兼容。统一录入复用sources/image_imports，文字为必需数据与可选附件的组合，不另造平行实体。模拟面试经验单位为前端输入方式，数据仍存整月0—600，空值与0保持区别。
+
+隔离0021→0022备份完整解码、旧93表原列内容核验和SQL测试通过；**2026-10-16助手已先备份完整解码核验再升级业务5432至0022并重复验证**，原93表原列内容不变、RLS/约束/窄Worker权限与原API/Worker账号及实际应用启动健康检查通过。0022已部署，后续不得改写该revision。具体协议、输入限制及未验证供应商边界见[实施说明](docs/iteration-8-import-model-experience.md)。
+
+
+### 24.18 2026-10-16 实施补充：0023供应商无关通用OCR
+
+新增 `recognition_mode=openai_ocr` 和 `ocr_prompt`。通用OCR使用OpenAI兼容的 `/chat/completions` 图片输入，供应商基础URL、模型ID、Key和识别指令由用户配置；不读取供应商域名、模型名称或平台专属字段，不为硅基流动建立特殊分支。响应按纯文本/Markdown接收，再进入既有人工核对和聊天整理流程。0022保留的精确协议继续兼容已有配置，通用新配置优先使用该协议。
+
+0023不新增表，保留RLS、窄Worker函数和密钥边界；`claim_image_recognition`冻结识别指令，`finish_image_recognition`记录 `openai-ocr-v1`。业务库已于2026-10-16先备份完整解码核验后从0022升级并重复执行到0023，93张表原有列内容一致，API/Worker和健康检查通过。
+
+### 24.19 2026-10-29 实施补充：0024学习流式进度与0025默认Embedding
+
+0024为 `study_jobs` 增加有界临时输出列、Worker租约限定的进度写函数、owner受限读取函数及终态清理触发器；不新增表、不授予Worker学习消息正文直读权。前端使用SSE订阅活动任务，断开连接不取消模型任务。
+
+0025为 `embedding_configs` 增加默认标记、默认必须启用的约束、空间/owner唯一默认索引及最小列更新授权。两次迁移均不新增业务表，业务库仍为93表。
+
+2026-10-29业务库已从0023升级至0025并重复执行。迁移前归档 `.local-backups/InterviewFlow-before-0025-20261029-231744.dump`，SHA-256 `bee62364b39405e6fe84a3c19309c239257bbac800ec9e0572c08d6e3d3e347b`；前后93表原有列行数及内容摘要一致，RLS全部ENABLE/FORCE、未验证约束为0。未恢复演练；迁移后API/Worker未由该轮重启或健康检查。

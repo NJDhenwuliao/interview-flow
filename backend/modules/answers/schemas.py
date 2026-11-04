@@ -15,6 +15,11 @@ class AnswerCreate(PreviewInput, PaidConsent):
     model_config_id: UUID
 
 
+class GeneralAnswerCreate(PaidConsent):
+    question_version_id: UUID
+    mode: Literal["general"] = "general"
+
+
 class AnswerSection(InputModel):
     kind: Literal["summary", "explanation", "key_points", "pitfall", "follow_up", "code", "limitations"]
     title: str = Field(min_length=1, max_length=120)
@@ -29,8 +34,6 @@ class AnswerSection(InputModel):
             raise ValueError("Invalid section text")
         if len(set(self.evidence)) != len(self.evidence):
             raise ValueError("Duplicate evidence")
-        if self.kind not in ("follow_up", "limitations") and not self.evidence:
-            raise ValueError("Factual answer sections require evidence")
         return self
 
 
@@ -54,9 +57,13 @@ class AnswerResult(InputModel):
         return self
 
 
-def validate_citations(result: AnswerResult, labels: set[str]):
+def validate_citations(result: AnswerResult, labels: set[str], *, general=False):
     if any(label not in labels for s in result.sections for label in s.evidence):
         raise ValueError("Unknown evidence label")
+    if general and labels:
+        raise ValueError("General answers must not claim reference evidence")
+    if not general and any(not s.evidence and s.kind not in ("follow_up", "limitations") for s in result.sections):
+        raise ValueError("Grounded factual sections require evidence")
 
 
 class AnswerRevision(InputModel):

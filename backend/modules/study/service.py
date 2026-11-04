@@ -181,6 +181,18 @@ class StudyService:
         with self.db.authenticated(token) as (c, _):
             return call(c, "SELECT app.study_job_meta(:id)", {"id": jid})
 
+    def progress(self, token, jid):
+        with self.db.authenticated(token) as (c, _):
+            result = call(c, "SELECT app.study_progress_read(:id)", {"id": jid})
+            try:
+                data = json.loads(result["text"])
+                if isinstance(data, dict) and isinstance(data.get("text"), str):
+                    result["text"] = data["text"]
+                    result["reasoning_summary"] = data.get("reasoning_summary", "")
+            except (ValueError, TypeError):
+                pass  # Compatible with pre-upgrade progress from an active worker.
+            return result
+
     def impact(self, token, tid):
         with self.db.authenticated(token) as (c, _):
             return call(c, "SELECT app.study_impact(:id)", {"id": tid})

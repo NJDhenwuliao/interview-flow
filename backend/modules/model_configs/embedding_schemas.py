@@ -14,6 +14,7 @@ class EmbeddingConfigInput(InputModel):
                        pattern=r"^[A-Za-z0-9_./:-]+$")
     dimensions: int = Field(default=1024, ge=1, le=2000)
     request_dimensions: bool = True
+    is_default: bool = False
     api_key: SecretStr = Field(min_length=8, max_length=512)
 
     @model_validator(mode="after")
@@ -46,3 +47,9 @@ class EmbeddingConfigUpdate(EmbeddingConfigInput):
     api_key: SecretStr | None = Field(default=None, min_length=8, max_length=512)
     row_version: int = Field(ge=1)
     enabled: bool = True
+
+    @model_validator(mode="after")
+    def default_must_be_enabled(self):
+        if self.is_default and not self.enabled:
+            raise ValueError("a disabled configuration cannot be default")
+        return self

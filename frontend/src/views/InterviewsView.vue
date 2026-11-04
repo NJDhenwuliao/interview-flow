@@ -24,7 +24,7 @@ const session = computed(() => store.data.sessions.find((s) => s.id === route.pa
 const currentQuestion = computed(() =>
   store.data.questions.find((q) => q.id === session.value?.questionIds[session.value.turns.length]),
 )
-const isNew = computed(() => route.path === '/interviews/new' || route.params.id === 'new')
+const isNew = computed(() => ['/training/new', '/interviews/new'].includes(route.path) || route.params.id === 'new')
 const selectedId = computed(() =>
   typeof route.query.question === 'string' ? route.query.question : '',
 )
@@ -55,7 +55,7 @@ async function create() {
       questionIds: availableIds.value,
     })
     await store.refresh()
-    await router.push(`/interviews/${s.id}`)
+    await router.push(`/training/${s.id}`)
   } catch (e) {
     error.value = String(e)
   } finally {
@@ -113,14 +113,14 @@ watch(
       ><div class="page-title">
         <div>
           <div class="eyebrow">PRACTICE WITH PURPOSE</div>
-          <h1>开始一场有目标的面试</h1>
+          <h1>开始一场有目标的训练</h1>
           <p>选定方向，在真实作答中发现还没有讲清楚的地方。</p>
         </div>
-        <RouterLink to="/interviews" class="button secondary">面试记录</RouterLink>
+        <RouterLink to="/training" class="button secondary">训练记录</RouterLink>
       </div>
       <div class="interview-setup">
         <form @submit.prevent="create">
-          <h2>面试目标</h2>
+          <h2>训练目标</h2>
           <div class="form-grid">
             <label class="field"
               ><span>目标岗位</span
@@ -161,7 +161,7 @@ watch(
                 :name="busy ? 'LoaderCircle' : 'Play'"
                 :class="{ spin: busy }"
                 :size="15"
-              />{{ busy ? '创建中' : '开始演示面试' }}
+              />{{ busy ? '创建中' : '开始演示训练' }}
             </button>
           </div>
         </form>
@@ -198,13 +198,13 @@ watch(
     <template v-else-if="session && session.status === '进行中'"
       ><div class="session-header">
         <div>
-          <span class="eyebrow">INTERVIEW IN PROGRESS</span>
+          <span class="eyebrow">TRAINING IN PROGRESS</span>
           <h1>{{ session.role }}</h1>
           <p>
             {{ session.company || '不限公司' }} · {{ session.experience || '经验不限' }} · 预设演示
           </p>
         </div>
-        <button class="button secondary" @click="endOpen = true">结束面试</button>
+        <button class="button secondary" @click="endOpen = true">结束训练</button>
       </div>
       <div class="session-progress">
         <span>问题 {{ session.turns.length + 1 }} / {{ session.questionIds.length }}</span>
@@ -217,14 +217,14 @@ watch(
         <div class="interview-dialogue">
           <div v-for="turn in session.turns" :key="turn.id" class="past-turn">
             <div class="interviewer-label">
-              <AppIcon name="UsersRound" :size="15" />面试官 · 演示
+              <AppIcon name="UsersRound" :size="15" />训练助手 · 演示
             </div>
             <h3>{{ turn.prompt }}</h3>
             <p>{{ turn.answer }}</p>
           </div>
           <section v-if="currentQuestion" class="current-prompt">
             <div class="interviewer-label">
-              <AppIcon name="UsersRound" :size="17" />面试官 · 演示<span>{{
+              <AppIcon name="UsersRound" :size="17" />训练助手 · 演示<span>{{
                 currentQuestion.topic
               }}</span>
             </div>
@@ -284,14 +284,14 @@ watch(
           </div>
         </aside>
       </div>
-      <AppDialog :open="endOpen" title="结束本次面试？" @close="endOpen = false"
+      <AppDialog :open="endOpen" title="结束本次训练？" @close="endOpen = false"
         ><p>
           已提交的
           {{ session.turns.length }} 条回答会保留。未提交的草稿将舍弃，结束后可以查看问答复盘。
         </p>
         <div class="form-actions">
           <button class="button secondary" :disabled="busy" @click="endOpen = false">
-            继续面试</button
+            继续训练</button
           ><button class="button primary" :disabled="busy" @click="finish">确认结束</button>
         </div></AppDialog
       ></template
@@ -306,7 +306,7 @@ watch(
             {{ session.createdAt.slice(0, 10) }}
           </p>
         </div>
-        <RouterLink to="/interviews/new" class="button primary"
+        <RouterLink to="/training/new" class="button primary"
           >再次练习<AppIcon name="Play" :size="14"
         /></RouterLink>
       </div>
@@ -332,7 +332,7 @@ watch(
       </div>
       <div class="section-title">
         <h2>逐题回顾</h2>
-        <RouterLink to="/interviews">返回面试记录</RouterLink>
+        <RouterLink to="/training">返回训练记录</RouterLink>
       </div>
       <article v-for="(turn, i) in session.turns" :key="turn.id" class="report-turn">
         <span class="eyebrow">QUESTION {{ String(i + 1).padStart(2, '0') }}</span>
@@ -361,39 +361,39 @@ watch(
       </article>
       <div v-if="!session.turns.length" class="empty-state">
         <h2>还没有有效回答</h2>
-        <p>本次面试已结束，没有可供复盘的作答记录。</p>
+        <p>本次训练已结束，没有可供复盘的作答记录。</p>
       </div></template
     >
     <template v-else-if="route.params.id"
       ><div class="empty-state">
-        <h2>面试记录不存在</h2>
-        <RouterLink to="/interviews" class="button primary">返回面试记录</RouterLink>
+        <h2>训练记录不存在</h2>
+        <RouterLink to="/training" class="button primary">返回训练记录</RouterLink>
       </div></template
     >
     <template v-else
       ><div class="page-title">
         <div>
-          <div class="eyebrow">INTERVIEW PRACTICE</div>
+          <div class="eyebrow">QUESTION BANK TRAINING</div>
           <h1>在练习中，把想法讲清楚</h1>
           <p>围绕目标岗位作答，保留每一次思考与表达。</p>
         </div>
-        <RouterLink to="/interviews/new" class="button primary"
-          ><AppIcon name="Plus" :size="15" />新建面试</RouterLink
+        <RouterLink to="/training/new" class="button primary"
+          ><AppIcon name="Plus" :size="15" />新建训练</RouterLink
         >
       </div>
       <div v-if="!store.data.sessions.length" class="interview-intro">
         <div class="intro-symbol"><AppIcon name="UsersRound" :size="36" /></div>
-        <h2>你的第一场模拟面试</h2>
+        <h2>你的第一场题库训练</h2>
         <p>从一道熟悉的问题开始，到可以清晰讲出工程取舍。</p>
-        <RouterLink to="/interviews/new" class="button primary"
-          >开始演示面试<AppIcon name="ArrowRight" :size="15" /></RouterLink
+        <RouterLink to="/training/new" class="button primary"
+          >开始演示训练<AppIcon name="ArrowRight" :size="15" /></RouterLink
         ><small>预设题目 · 本机保存 · 无真实 AI 评分</small>
       </div>
       <div v-else class="session-list">
         <RouterLink
           v-for="s in store.data.sessions"
           :key="s.id"
-          :to="`/interviews/${s.id}`"
+          :to="`/training/${s.id}`"
           class="session-list-row"
           ><span class="task-icon"><AppIcon name="UsersRound" /></span>
           <div>
@@ -405,7 +405,7 @@ watch(
           </div>
           <span class="tag" :class="s.status === '进行中' ? 'green' : ''">{{ s.status }}</span
           ><span class="session-list-action"
-            >{{ s.status === '进行中' ? '继续面试' : '查看复盘'
+            >{{ s.status === '进行中' ? '继续训练' : '查看复盘'
             }}<AppIcon name="ArrowRight" :size="15" /></span
         ></RouterLink></div
     ></template>

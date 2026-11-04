@@ -4,7 +4,11 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import ImageImportPanel from '../ImageImportPanel.vue'
 import { imageApi } from '@/services/imageApi'
 import { extractionApi } from '@/services/extractionApi'
-import { ApiError } from '@/services/liveApi'
+import { ApiError, liveApi } from '@/services/liveApi'
+vi.mock('@/services/liveApi', async original => ({
+  ...await original<typeof import('@/services/liveApi')>(),
+  liveApi: { create: vi.fn(), duplicates: vi.fn() },
+}))
 vi.mock('@/services/imageApi', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/services/imageApi')>(),
   imageApi: { list: vi.fn(), upload: vi.fn(), create: vi.fn(), detail: vi.fn(), removeAsset: vi.fn(), retry: vi.fn() },
@@ -25,6 +29,58 @@ async function render() {
 }
 afterEach(() => { vi.restoreAllMocks(); vi.clearAllMocks() })
 describe('image import', () => {
+  it('saves text without requiring images or a model and reuses the key after an unknown result', async () => {
+    const wrapper = await render()
+    await wrapper.find('input[maxlength="120"]').setValue('文字面经')
+    await wrapper.find('textarea').setValue('1. 解释事务隔离')
+    await wrapper.findAll('input[type=checkbox]')[1]!.setValue(true)
+    expect(wrapper.find('.recognition-options').exists()).toBe(false)
+    vi.mocked(liveApi.duplicates).mockResolvedValue({ items: [] })
+    vi.mocked(liveApi.create).mockRejectedValue(new Error('response lost'))
+    await wrapper.find('form').trigger('submit'); await flushPromises()
+    expect(liveApi.create).toHaveBeenCalledWith(expect.objectContaining({
+      title: '文字面经', raw_text: '1. 解释事务隔离', authorization_ack: true,
+    }), expect.any(String))
+    const key = vi.mocked(liveApi.create).mock.calls[0]![1]
+    await wrapper.find('form').trigger('submit'); await flushPromises()
+    expect(vi.mocked(liveApi.create).mock.calls[1]![1]).toBe(key)
+    expect(liveApi.duplicates).toHaveBeenCalledTimes(1)
+    expect(imageApi.upload).not.toHaveBeenCalled()
+    expect(imageApi.create).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+  it('requires text or images and preserves text when adding and removing optional images', async () => {
+    const wrapper = await render()
+    await wrapper.find('input[maxlength="120"]').setValue('原文加截图')
+    await wrapper.findAll('input[type=checkbox]')[1]!.setValue(true)
+    await wrapper.find('form').trigger('submit'); await flushPromises()
+    expect(liveApi.create).not.toHaveBeenCalled()
+    await wrapper.find('textarea').setValue('需要保留的原文')
+    await wrapper.find('form').trigger('paste', { clipboardData: { items: [
+      { kind: 'file', type: 'image/png', getAsFile: () => new File(['x'], 'test.png', { type: 'image/png' }) }] } })
+    expect(wrapper.find('.recognition-options').exists()).toBe(true)
+    expect(wrapper.find('textarea').element.value).toBe('需要保留的原文')
+    await wrapper.findAll('.image-actions button').find(b => b.text() === '移除')!.trigger('click'); await flushPromises()
+    expect(wrapper.find('.recognition-options').exists()).toBe(false)
+    expect(wrapper.find('textarea').element.value).toBe('需要保留的原文')
+    wrapper.unmount()
+  })
+  it('checks duplicate text before saving and requires explicit retention of a copy', async () => {
+    const wrapper = await render()
+    await wrapper.find('input[maxlength="120"]').setValue('副本')
+    await wrapper.find('textarea').setValue('相同正文')
+    await wrapper.findAll('input[type=checkbox]')[1]!.setValue(true)
+    vi.mocked(liveApi.duplicates).mockResolvedValue({ items: [{ id: 'old', title: '已有面经' } as never] })
+    await wrapper.find('form').trigger('submit'); await flushPromises()
+    expect(liveApi.create).not.toHaveBeenCalled()
+    expect(wrapper.find('.duplicate-notice').text()).toContain('已有面经')
+    await wrapper.find('.duplicate-notice input').setValue(true)
+    vi.mocked(liveApi.create).mockResolvedValue({ id: 'new' } as never)
+    await wrapper.find('form').trigger('submit'); await flushPromises()
+    expect(liveApi.create).toHaveBeenCalledWith(expect.objectContaining({ allow_duplicate: true }), expect.any(String))
+    expect(wrapper.emitted('saved')?.[0]).toEqual(['new'])
+    wrapper.unmount()
+  })
   it('pastes images, sorts them, preserves explicit consent and retries upload without duplicate IDs', async () => {
     const wrapper = await render()
     const image1 = new File(['image'], 'one.png', { type: 'image/png' })
@@ -34,7 +90,8 @@ describe('image import', () => {
       { kind: 'file', type: 'image/png', getAsFile: () => image2 }] } })
     expect(wrapper.findAll('.image-card')).toHaveLength(2)
     await wrapper.findAll('.image-actions')[0]!.findAll('button')[1]!.trigger('click')
-    expect(wrapper.findAll('.image-card small')[0]!.text()).toContain('two.png')
+    expect(wrapper.findAll('.image-card small')).toHaveLength(0)
+    expect(wrapper.text()).not.toContain('two.png')
     await wrapper.find('input[maxlength="120"]').setValue('test')
     for (const checkbox of wrapper.findAll('input[type="checkbox"]').slice(1)) await checkbox.setValue(true)
     vi.mocked(imageApi.upload).mockResolvedValueOnce({ id: 'asset2' }).mockRejectedValueOnce(new Error('network'))
@@ -116,10 +173,10 @@ describe('image import', () => {
     await wrapper.findAll('button').find(b => b.text() === '刷新')!.trigger('click'); await flushPromises()
     vi.mocked(imageApi.detail).mockResolvedValue(job)
     await wrapper.find('.import-row').trigger('click'); await flushPromises()
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
     vi.mocked(imageApi.retry).mockRejectedValueOnce(new ApiError(409, 'SOURCE_OR_CONFIG_CHANGED',
       '配置已变更或重试次数已达上限，请重新导入并确认外发'))
     await wrapper.find('.recognition-detail').findAll('button').find(b => b.text().startsWith('重试失败图片'))!.trigger('click')
+    await wrapper.findAll('dialog').find(d => d.attributes('open') !== undefined)!.findAll('button').find(b => b.text() === '确认')!.trigger('click')
     await flushPromises()
     expect(wrapper.find('.recognition-detail').text()).toContain('SOURCE_OR_CONFIG_CHANGED')
     expect(wrapper.find('.recognition-detail').text()).toContain('请重新导入并确认外发')
@@ -129,6 +186,7 @@ describe('image import', () => {
       items: [{ ...job.items[0]!, status: 'queued', error_code: null }] }
     vi.mocked(imageApi.detail).mockResolvedValue(queued)
     await wrapper.find('.recognition-detail').findAll('button').find(b => b.text().startsWith('重试失败图片'))!.trigger('click')
+    await wrapper.findAll('dialog').find(d => d.attributes('open') !== undefined)!.findAll('button').find(b => b.text() === '确认')!.trigger('click')
     await flushPromises()
     expect(wrapper.find('.recognition-detail').text()).toContain('重试请求已受理')
     expect(wrapper.find('.recognition-detail').text()).toContain('领取后尝试次数才会增加')

@@ -13,9 +13,57 @@ import subprocess
 import sys
 
 from sqlalchemy import create_engine, text
+from sqlalchemy.pool import NullPool
 from backend.infrastructure.database.migration_config import database_url
 
 ROOT = PROJECT_ROOT
+
+
+def disconnect_idle_pgadmin(engine, pid):
+    """Explicit, one-PID maintenance action; never terminate an open transaction."""
+    with engine.begin() as c:
+        c.execute(text("SET LOCAL statement_timeout='5s'"))
+        candidate = c.execute(text("""SELECT pid,backend_start FROM pg_stat_activity
+          WHERE pid=:pid AND pid<>pg_backend_pid() AND datname=current_database()
+          AND usename=current_user AND backend_type='client backend'
+          AND application_name LIKE 'pgAdmin 4%' AND state='idle' AND xact_start IS NULL"""),
+          {"pid": pid}).mappings().first()
+        if not candidate:
+            # The normal exclusive-connection check still rejects other clients.
+            return False
+        c.execute(text("SELECT pg_stat_clear_snapshot()"))
+        stopped = c.scalar(text("""SELECT pg_terminate_backend(pid,2000) FROM pg_stat_activity
+          WHERE pid=:pid AND backend_start=:started AND pid<>pg_backend_pid()
+          AND datname=current_database() AND usename=current_user
+          AND backend_type='client backend' AND application_name LIKE 'pgAdmin 4%'
+          AND state='idle' AND xact_start IS NULL"""),
+          {"pid": pid, "started": candidate["backend_start"]})
+    if stopped:
+        print(f"已断开指定 pgAdmin 空闲连接 PID={pid}（无打开事务）。", flush=True)
+    return bool(stopped)
+
+
+def require_exclusive_database(engine, *, backup_verified=False):
+    with engine.connect() as c:
+        connections = c.execute(text("""SELECT pid,usename,application_name,state,backend_type
+          FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()
+          ORDER BY pid""")).mappings().all()
+    if not connections:
+        return
+    # Connection metadata only: never print queries, addresses or credentials.
+    def label(value):
+        return "".join(ch for ch in str(value or "未标记") if ch.isprintable())[:80]
+    details = "\n".join(
+        f"  PID={row['pid']} 用户={label(row['usename'])} 客户端={label(row['application_name'])}"
+        f" 状态={label(row['state'])} 类型={label(row['backend_type'])}"
+        for row in connections
+    )
+    status = "备份已核验并保留，未执行升级。" if backup_verified else "未执行备份或升级。"
+    raise SystemExit(
+        f"数据库仍有 {len(connections)} 个其他连接，{status}\n{details}\n"
+        "请停止 API/Worker，并断开 PyCharm Database、DataGrip、pgAdmin 或其他数据库控制台连接；"
+        "idle 连接也需要断开。不要停止 PostgreSQL 服务。"
+    )
 
 
 def audit(engine, columns=None):
@@ -51,13 +99,17 @@ def main():
     parser.add_argument("--expected", required=True, help="Required current revision")
     parser.add_argument("--target", help="Forward revision; defaults to current code head")
     parser.add_argument("--output", default=".local-backups", help="Workspace-relative archive directory")
+    parser.add_argument("--disconnect-idle-pgadmin-pid", type=int,
+                        help="Disconnect only this pgAdmin PID if idle with no open transaction")
     args = parser.parse_args()
+    if args.disconnect_idle_pgadmin_pid is not None and args.disconnect_idle_pgadmin_pid <= 0:
+        parser.error("pgAdmin PID must be positive")
     url = database_url()
     tools = Path(args.pg_bin).resolve()
-    engine = create_engine(url, hide_parameters=True)
-    with engine.connect() as c:
-        if c.scalar(text("SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()")):
-            raise SystemExit("数据库仍有其他连接，请停止API/Worker后再迁移；未执行备份或升级。")
+    engine = create_engine(url, hide_parameters=True, poolclass=NullPool)
+    if args.disconnect_idle_pgadmin_pid:
+        disconnect_idle_pgadmin(engine, args.disconnect_idle_pgadmin_pid)
+    require_exclusive_database(engine)
     before = audit(engine)
     if before["revision"] != args.expected:
         raise SystemExit("数据库版本与预期不符，未执行迁移。")
@@ -90,9 +142,7 @@ def main():
         raise SystemExit("角色备份含密码DDL，停止升级。")
     with archive.open("rb") as source:
         digest = hashlib.file_digest(source, "sha256").hexdigest()
-    with engine.connect() as c:
-        if c.scalar(text("SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()")):
-            raise SystemExit("备份已核验，但出现其他数据库连接；备份保留，未执行升级。")
+    require_exclusive_database(engine, backup_verified=True)
     # Leave no idle administrator pool connections when invoking Alembic.
     engine.dispose()
     command = [sys.executable, "-m", "alembic", "-c", "backend/alembic.ini", "upgrade", target]

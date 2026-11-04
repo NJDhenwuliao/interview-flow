@@ -2,6 +2,7 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { interviewApi, type InterviewReport, type InterviewItem, type InterviewSession } from '@/services/interviewApi'
+import ReviewDelayPicker from '@/components/ReviewDelayPicker.vue'
 import InterviewFeedback from '@/components/InterviewFeedback.vue'
 import QuestionLearningPanel from '@/components/QuestionLearningPanel.vue'
 import { learningApi } from '@/services/learningApi'
@@ -12,9 +13,11 @@ import { useModelConfigUpdates, useModelSettings } from '@/composables/useModelS
 const sid = String(useRoute().params.id)
 const report = ref<InterviewReport | null>(null), items = ref<InterviewItem[]>([]), s = ref<InterviewSession | null>(null)
 const error = ref(''), busy = ref(false), consent = ref(false)
-const selected = ref<string[]>([]), learningNotice = ref(''), reviewDate = ref(''), autoContinue = ref(true)
+const selected = ref<string[]>([]), learningNotice = ref(''), reviewDate = ref<string | null>(null), autoContinue = ref(true)
+const validReviewDate = ref(true)
 const { busy: learningBusy, error: learningError, run: learningRun } = useLearningCommand()
 async function addReviews(ids: string[]) {
+  if (!validReviewDate.value) { learningError.value = '请填写 1–365 之间的整数天数'; return }
   const body={items:ids.map(item_id=>({item_id})),date:reviewDate.value||null,auto_continue:autoContinue.value}
   const r=await learningRun([sid,body],key=>learningApi.fromInterview(sid,body,key))
   if(r){learningChanged();learningNotice.value=`已保留或新增 ${r.items.length} 道题的复习安排；已存在任务不会重排。`}
@@ -75,8 +78,8 @@ onMounted(() => { void poll(); void modelList().catch(() => {}) }); onBeforeUnmo
 </script>
 <template>
   <div class="page report">
-    <RouterLink to="/interviews" class="back-link">← 面试记录</RouterLink>
-    <div class="page-title"><div><div class="eyebrow">REFLECT · PRACTICE · IMPROVE</div><h1>本次面试复盘</h1><p>{{ s?.settings.target.role }} · {{ s?.settings.target.company || '通用岗位练习' }}</p></div><RouterLink to="/interviews/new" class="button primary">再练一次</RouterLink></div>
+    <RouterLink to="/training" class="back-link">← 训练记录</RouterLink>
+    <div class="page-title"><div><div class="eyebrow">REFLECT · PRACTICE · IMPROVE</div><h1>本次训练复盘</h1><p>{{ s?.settings.target.role }} · {{ s?.settings.target.company || '通用岗位练习' }}</p></div><RouterLink to="/training/new" class="button primary">再练一次</RouterLink></div>
     <p v-if="error" class="error-text" role="alert">{{ error }} <button class="button secondary" @click="load">刷新</button></p>
     <template v-if="report">
       <div class="facts"><article><strong>{{ report.facts.main_questions }}</strong><span>已问主问题</span></article><article><strong>{{ report.facts.followups }}</strong><span>实际追问</span></article><article><strong>{{ report.facts.answered }}</strong><span>正式回答</span></article><article><strong>{{ report.facts.skipped }}</strong><span>跳过问题</span></article></div>
@@ -87,10 +90,10 @@ onMounted(() => { void poll(); void modelList().catch(() => {}) }); onBeforeUnmo
       </section>
       <div class="section-title"><h2>逐题回顾</h2><span class="muted">AI 练习评价 · 未人工校准</span></div>
       <div v-if="s?.status==='completed'" class="form-actions"><button class="button secondary" :disabled="!selected.length||learningBusy" @click="addReviews(selected)">将所选题加入复习（{{selected.length}}/10）</button><RouterLink to="/learning">查看学习中心 →</RouterLink></div>
-      <div v-if="s?.status==='completed'" class="form-actions"><label>复习日期（留空为立即）<input v-model="reviewDate" type="date" /></label><label><input v-model="autoContinue" type="checkbox" /> 每次完成后按规则安排下一次</label></div>
+      <div v-if="s?.status==='completed'" class="form-actions"><ReviewDelayPicker v-model="reviewDate" v-model:valid="validReviewDate" /><label><input v-model="autoContinue" type="checkbox" /> 每次完成后按规则安排下一次</label></div>
       <p v-if="learningError||learningNotice" role="status">{{learningError||learningNotice}}</p>
       <article v-for="item in items" :key="item.id" class="panel"><div class="tag-row"><label v-if="item.question_id && item.available"><input type="checkbox" :checked="selected.includes(item.id)" :disabled="selected.length>=10&&!selected.includes(item.id)" @change="toggleItem(item)" />加入复习</label><span class="tag">{{ item.kind === 'main' ? '主问题' : '追问' }} {{ item.sequence_no }}</span><RouterLink v-if="item.question_id && item.available" :to="'/explore/questions/'+item.question_id">回题库学习 →</RouterLink></div><h2>{{ item.available ? item.prompt_text : '题目来源已失效，内容已隐藏' }}</h2><details v-if="item.body"><summary>查看我的正式回答</summary><pre>{{ item.body }}</pre></details><p v-else class="muted">本题没有正式回答，不计为0分。</p><template v-for="e in item.evaluations" :key="e.id"><InterviewFeedback :assessments="e.assessments" :body="item.body" /><p v-if="e.limitations" class="muted">{{ e.limitations }}</p></template><p v-if="!item.evaluations?.length" class="muted">没有可展示的有效评价；可能未评价或依赖资料已失效。</p>
-        <template v-if="s?.status==='completed' && item.available && item.question_id"><div class="form-actions"><button class="button secondary" :disabled="learningBusy" @click="addReviews([item.id])">从本次复盘加入复习</button><RouterLink :to="{path:'/interviews/new',query:{question_id:item.question_id}}" class="button secondary">单题再练</RouterLink></div><QuestionLearningPanel v-if="item.kind==='main'" :question-id="item.question_id" /></template>
+        <template v-if="s?.status==='completed' && item.available && item.question_id"><div class="form-actions"><button class="button secondary" :disabled="learningBusy" @click="addReviews([item.id])">从本次复盘加入复习</button><RouterLink :to="{path:'/training/new',query:{question_id:item.question_id}}" class="button secondary">单题再练</RouterLink></div><QuestionLearningPanel v-if="item.kind==='main'" :question-id="item.question_id" /></template>
       </article>
       <section class="panel usage"><h2>用量与局限</h2><p>{{ report.usage.attempts }} 次调用尝试 · {{ report.usage.known_tokens }} 个已知 Token · {{ report.usage.unknown_attempts }} 次结果未知 · {{ report.usage.unreported_usage }} 次未报告用量</p><p>费用未知，请以供应商账单为准。资料不足不代表回答错误，AI评价不是录取概率或长期能力判断。</p></section>
     </template>

@@ -1,22 +1,41 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
+import AppDialog from '@/components/AppDialog.vue'
 import { retrievalApi, type EmbeddingConfig } from '@/services/retrievalApi'
 const props = defineProps<{ embedded?: boolean }>()
 const emit = defineEmits<{ changed: [] }>()
 
 const configs = ref<EmbeddingConfig[]>([]), editing = ref<EmbeddingConfig | null>(null)
+const removeTarget = ref<EmbeddingConfig | null>(null), leaveDialog = ref(false)
 const busy = ref(false), error = ref(''), notice = ref('')
 const form = reactive({ name: '', base_url: 'https://api.siliconflow.cn/v1',
   model: 'Qwen/Qwen3-Embedding-0.6B', dimensions: 1024, request_dimensions: true,
-  api_key: '', enabled: true })
+  api_key: '', enabled: true, is_default: false })
 const snapshot = ref(JSON.stringify(form))
 const dirty = computed(() => JSON.stringify(form) !== snapshot.value)
 defineExpose({ busy, dirty })
 let alive = true
+let resolveLeave: ((value: boolean) => void) | null = null
 onBeforeUnmount(() => { alive = false; form.api_key = ''; configs.value = [] })
-if (!props.embedded) onBeforeRouteLeave(to => to.path === '/login' || (!busy.value && (!dirty.value || confirm('离开将丢弃未保存的 Embedding 配置和密钥，继续？'))))
-async function load() { const result = await retrievalApi.configs(); if (alive) configs.value = result }
+if (!props.embedded) onBeforeRouteLeave(async to => to.path === '/login' || (!busy.value && (!dirty.value || await askLeave())))
+function askLeave() {
+  leaveDialog.value = true
+  return new Promise<boolean>(resolve => { resolveLeave = resolve })
+}
+function settleLeave(value: boolean) {
+  leaveDialog.value = false
+  resolveLeave?.(value); resolveLeave = null
+}
+async function load() {
+  const result = await retrievalApi.configs()
+  if (!alive) return
+  configs.value = result
+  if (!editing.value) {
+    form.is_default = !result.some(c => c.is_default)
+    snapshot.value = JSON.stringify(form)
+  }
+}
 async function run(fn: () => Promise<void>) {
   if (busy.value) return
   busy.value = true; error.value = ''; notice.value = ''
@@ -25,12 +44,12 @@ async function run(fn: () => Promise<void>) {
 }
 function reset() { editing.value = null; Object.assign(form, { name: '', base_url: 'https://api.siliconflow.cn/v1',
   model: 'Qwen/Qwen3-Embedding-0.6B', dimensions: 1024, request_dimensions: true,
-  api_key: '', enabled: true }); snapshot.value = JSON.stringify(form) }
+  api_key: '', enabled: true, is_default: !configs.value.some(c => c.is_default) }); snapshot.value = JSON.stringify(form) }
 function edit(config: EmbeddingConfig) {
   editing.value = config
   Object.assign(form, { name: config.name, base_url: config.base_url, model: config.model,
     dimensions: config.dimensions, request_dimensions: config.request_dimensions,
-    api_key: '', enabled: config.enabled })
+    api_key: '', enabled: config.enabled, is_default: config.is_default })
   snapshot.value = JSON.stringify(form)
 }
 function save() {
@@ -38,6 +57,7 @@ function save() {
     const body = { name: form.name, provider: editing.value?.provider ?? 'openai_compatible',
       base_url: form.base_url, model: form.model,
       dimensions: Number(form.dimensions), request_dimensions: form.request_dimensions,
+      is_default: form.is_default,
       ...(form.api_key ? { api_key: form.api_key } : {}),
       ...(editing.value ? { row_version: editing.value.row_version, enabled: form.enabled } : {}) }
     try { await retrievalApi.saveConfig(body, editing.value?.id) } finally { form.api_key = '' }
@@ -47,7 +67,13 @@ function save() {
   })
 }
 function remove(config: EmbeddingConfig) {
-  if (confirm('删除密钥并停用此配置？绑定此配置的未完成任务将失效；已建索引不会自动删除。')) void run(async () => {
+  removeTarget.value = config
+}
+function confirmRemove() {
+  const config = removeTarget.value
+  if (!config) return
+  removeTarget.value = null
+  void run(async () => {
     await retrievalApi.removeConfig(config)
     if (!alive) return
     emit('changed')
@@ -74,10 +100,11 @@ onMounted(() => { void run(load) })
         <label class="check"><input v-model="form.request_dimensions" type="checkbox" :disabled="!!editing" />请求包含 dimensions 参数（有些服务不支持）</label>
         <label>API Key {{ editing ? '（留空保留）' : '' }}<input v-model="form.api_key" type="password" autocomplete="new-password" :required="!editing" minlength="8" maxlength="512" /></label>
         <label v-if="editing" class="check"><input v-model="form.enabled" type="checkbox" />启用</label>
+        <label class="check"><input v-model="form.is_default" type="checkbox" :disabled="!form.enabled" />设为默认 Embedding 模型</label>
         <div class="actions"><button class="button primary">保存 Embedding 配置</button><button v-if="editing" class="button secondary" type="button" @click="reset">取消</button></div>
       </fieldset></form>
       <div>
-        <article v-for="config in configs" :key="config.id"><h3>{{ config.name }} <span v-if="!config.enabled" class="tag">停用</span></h3>
+        <article v-for="config in configs" :key="config.id"><h3>{{ config.name }} <span v-if="config.is_default" class="tag green">默认</span><span v-if="!config.enabled" class="tag">停用</span></h3>
           <p class="muted">{{ config.model }} · {{ config.dimensions }} 维 · {{ config.base_url }} · {{ config.key_hint }}</p>
           <div class="actions"><button class="button secondary" :disabled="busy" @click="edit(config)">编辑</button><button class="button danger" :disabled="busy" @click="remove(config)">删除</button></div>
         </article>
@@ -86,6 +113,14 @@ onMounted(() => { void run(load) })
       </div>
     </div>
   </section>
+  <AppDialog :open="!!removeTarget" title="删除 Embedding 配置？" @close="removeTarget = null">
+    <p>保存的密钥会被清除，绑定此配置的未完成任务将失效；已建立的索引不会自动删除。</p>
+    <div class="actions"><button class="button secondary" @click="removeTarget = null">取消</button><button class="button danger" :disabled="busy" @click="confirmRemove">删除配置</button></div>
+  </AppDialog>
+  <AppDialog :open="leaveDialog" title="尚有未保存的设置" @close="settleLeave(false)">
+    <p>离开会丢弃 Embedding 配置草稿及尚未保存的密钥。</p>
+    <div class="actions"><button class="button secondary" @click="settleLeave(false)">留在此页</button><button class="button danger" @click="settleLeave(true)">丢弃并离开</button></div>
+  </AppDialog>
 </template>
 <style scoped>
 .embedding-settings { margin-top:40px; padding-top:28px; border-top:1px solid var(--line); }

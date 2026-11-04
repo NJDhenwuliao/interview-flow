@@ -2,7 +2,7 @@ import { request } from './liveApi'
 
 export type InterviewStatus = 'draft' | 'preparing' | 'awaiting_confirmation' | 'waiting_user' | 'processing' | 'paused' | 'blocked' | 'completed' | 'cancelled'
 export const interviewLabels: Record<InterviewStatus, string> = {
-  draft: '待确认外发', preparing: '正在制定计划', awaiting_confirmation: '待确认计划', waiting_user: '等待作答',
+  draft: '待确认外发', preparing: '正在准备题目', awaiting_confirmation: '待开始训练', waiting_user: '等待作答',
   processing: '正在分析回答', paused: '已暂停', blocked: '需要处理', completed: '已结束', cancelled: '已取消',
 }
 export const dimensions: Record<string, string> = { correctness: '正确性', coverage: '要点覆盖', understanding: '原理理解', tradeoffs: '工程取舍', expression: '表达结构' }

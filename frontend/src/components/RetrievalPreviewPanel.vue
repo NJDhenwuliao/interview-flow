@@ -21,8 +21,8 @@ async function refreshConfigs() {
   if (!alive || sequence !== configSequence) return
   const previous = configs.value.find(c => c.id === configId.value)
   configs.value = result.filter(c => c.enabled)
-  const current = configs.value.find(c => c.id === configId.value)
-  if (!current) configId.value = configs.value[0]?.id ?? ''
+  const current = configs.value.find(c => c.is_default)
+  configId.value = current?.id ?? ''
   if (!current || current.row_version !== previous?.row_version) {
     retry = null
     if (strategy.value !== 'keyword') clear()
@@ -70,7 +70,7 @@ async function refresh(sequence = epoch) {
 async function submit() {
   if (busy.value || props.disabled || !props.referenceIds.length || active.value) return
   const config = configs.value.find(c => c.id === configId.value)
-  if (strategy.value !== 'keyword' && (!config || !consent.value)) return
+  if (strategy.value !== 'keyword' && !config) return
   const body: PreviewRequest = { reference_ids: [...props.referenceIds], technology: props.technology,
     tech_version: props.techVersion, strategy: strategy.value, allow_keyword_fallback: fallback.value,
     ...(strategy.value !== 'keyword' && config ? { embedding_config_id: config.id, config_version: config.row_version, consent: true } : {}) }
@@ -108,13 +108,14 @@ onBeforeUnmount(() => { alive = false; epoch++; clearTimeout(pollTimer); clearTi
     <fieldset :disabled="busy || disabled">
       <label>检索策略<select v-model="strategy"><option value="keyword">关键词 · 不调用 Embedding</option><option value="vector">纯向量</option><option value="hybrid">混合检索 · RRF 排序融合</option></select></label>
       <template v-if="strategy !== 'keyword'">
-        <label>Embedding 配置<select v-model="configId"><option value="" disabled>请先配置 Embedding 服务</option><option v-for="config in configs" :key="config.id" :value="config.id">{{ config.name }} · {{ config.model }}</option></select></label>
+        <p class="default-model"><strong>默认 Embedding</strong><span>{{ configs.find(c => c.id === configId) ? `${configs.find(c => c.id === configId)!.name} · ${configs.find(c => c.id === configId)!.model}` : '尚未设置默认模型' }}</span></p>
         <p v-if="configs.find(c => c.id === configId)" class="muted">本次题干接收地址：{{ configs.find(c => c.id === configId)?.base_url }}/embeddings</p>
+        <p v-else class="muted">请先在右上角模型设置中指定默认 Embedding。</p>
         <p class="muted">所选资料须先在参考资料页完成当前版本索引。本次仅向 Embedding 提供商发送题干；后续答案生成需另行确认。</p>
         <label v-if="strategy === 'hybrid'" class="check"><input v-model="fallback" type="checkbox" />索引未全部就绪时，允许整次降级为关键词检索（不发送题干）</label>
-        <label class="check"><input v-model="consent" type="checkbox" />同意发送题干用于向量化，可能产生费用</label>
+        <p class="muted">向量检索会发送题干，可能产生费用。</p>
       </template>
-      <button class="button secondary" :disabled="active || !referenceIds.length || (strategy !== 'keyword' && (!configId || !consent))" @click="submit">预览参考片段{{ strategy === 'keyword' ? '（不调用模型）' : '（可能计费）' }}</button>
+      <button class="button secondary" :disabled="active || !referenceIds.length || (strategy !== 'keyword' && !configId)" @click="submit">预览参考片段{{ strategy === 'keyword' ? '（不调用模型）' : '（可能计费）' }}</button>
     </fieldset>
     <p v-if="error" class="error-text" role="alert">{{ error }}</p>
     <p v-if="active" role="status">检索预览处理中；刷新页面不会自动重发请求。需要运行 retrieval_worker。</p>
@@ -133,5 +134,5 @@ onBeforeUnmount(() => { alive = false; epoch++; clearTimeout(pollTimer); clearTi
 .retrieval-preview { background:#f0f3fc; padding:16px; border-radius:10px; }
 fieldset { border:0; padding:0; display:grid; gap:14px; }label { display:grid; gap:8px; }
 .check,.actions { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }.actions { margin-top:14px; }
-select { width:100%; border:1px solid #d8deea; border-radius:8px; padding:10px; }.history { margin:10px 10px 0 0; }
+select { width:100%; border:1px solid #d8deea; border-radius:8px; padding:10px; }.default-model{display:flex;justify-content:space-between;gap:12px;padding:10px;background:#fff;border:1px solid #d8deea;border-radius:6px}.default-model span{color:var(--muted);text-align:right}.history { margin:10px 10px 0 0; }
 </style>

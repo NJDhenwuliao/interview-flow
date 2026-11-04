@@ -13,7 +13,7 @@ const ready = (): RetrievalPreview => ({ id:'p', status:'ready', question_id:'q'
 async function render() {
   vi.mocked(retrievalApi.configs).mockResolvedValue([{ id:'e', name:'索引模型', provider:'siliconflow', model:'Qwen',
     base_url:'https://api.siliconflow.cn/v1', dimensions:1024, request_dimensions:true,
-    embedding_space_id:'s', key_hint:'***', enabled:true, row_version:3 }])
+    embedding_space_id:'s', key_hint:'***', enabled:true, is_default:true, row_version:3 }])
   const wrapper = mount(RetrievalPreviewPanel, { props:{ questionId:'q', referenceIds:['r'], technology:'', techVersion:'' } })
   await flushPromises()
   return wrapper
@@ -21,12 +21,12 @@ async function render() {
 const submitButton = (w: Awaited<ReturnType<typeof render>>) => w.findAll('button').find(b => b.text().startsWith('预览参考片段'))!
 afterEach(() => { vi.clearAllMocks(); vi.useRealTimers() })
 describe('durable retrieval preview', () => {
-  it('requires separate embedding consent and pins the config version', async () => {
+  it('uses the configured embedding version without a repeated consent checkbox', async () => {
     const wrapper = await render()
     expect(retrievalApi.createPreview).not.toHaveBeenCalled()
     await wrapper.find('select').setValue('vector')
-    expect(submitButton(wrapper).attributes('disabled')).toBeDefined()
-    await wrapper.find('input[type=checkbox]').setValue(true)
+    expect(submitButton(wrapper).attributes('disabled')).toBeUndefined()
+    expect(wrapper.find('input[type=checkbox]').exists()).toBe(false)
     vi.mocked(retrievalApi.createPreview).mockResolvedValue({ id:'p' })
     vi.mocked(retrievalApi.preview).mockResolvedValue(ready())
     await submitButton(wrapper).trigger('click'); await flushPromises()
@@ -97,7 +97,7 @@ describe('durable retrieval preview', () => {
     expect(wrapper.emitted('ready')?.slice(-1)[0]?.[0]).toMatchObject({ id:'p' })
     finish([{ id:'e', name:'迟到的配置', provider:'siliconflow', model:'Qwen',
       base_url:'https://api.siliconflow.cn/v1', dimensions:1024, request_dimensions:true,
-      embedding_space_id:'s', key_hint:'***', enabled:true, row_version:1 }])
+      embedding_space_id:'s', key_hint:'***', enabled:true, is_default:true, row_version:1 }])
     await flushPromises()
     expect(wrapper.emitted('ready')!.length).toBe(events)
     expect(wrapper.emitted('ready')?.slice(-1)[0]?.[0]).toMatchObject({ id:'p' })

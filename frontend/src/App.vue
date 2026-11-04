@@ -17,7 +17,7 @@ const menuOpen = ref(false)
 const nav = [
   { path: '/workspace', name: '工作台', icon: 'LayoutDashboard' },
   { path: '/explore', name: '面经探索', icon: 'BookOpen' },
-  { path: '/interviews', name: '模拟面试', icon: 'UsersRound' },
+  { path: '/training', name: '题库训练', icon: 'UsersRound' },
   { path: '/learning', name: '学习复盘', icon: 'ChartNoAxesCombined' },
   { path: '/materials', name: '面经资料', icon: 'FolderOpen' },
 ]
@@ -38,7 +38,7 @@ onMounted(() => { if (isMock) void store.load() })
     <aside :class="['sidebar', { 'is-open': menuOpen }]">
       <RouterLink class="brand" to="/explore"
         ><span class="brand-mark"><AppIcon name="SquareTerminal" :size="23" /></span
-        ><span>InterviewFlow<small>面经与面试工作台</small></span></RouterLink
+        ><span>InterviewFlow<small>面经与学习工作台</small></span></RouterLink
       >
       <div class="nav-caption">个人工作空间</div>
       <nav class="main-nav" aria-label="主导航">
@@ -69,8 +69,8 @@ onMounted(() => { if (isMock) void store.load() })
           ><span v-if="isMock" class="demo-badge">演示环境</span>
         </div>
         <div class="header-actions">
-          <RouterLink to="/interviews/new" class="button secondary compact"
-            ><AppIcon name="Play" :size="14" /><span>发起模拟面试</span></RouterLink
+          <RouterLink to="/training/new" class="button secondary compact"
+            ><AppIcon name="Play" :size="14" /><span>发起题库训练</span></RouterLink
           ><RouterLink to="/materials?import=1" class="button primary compact"
             ><AppIcon name="Plus" :size="16" /><span>导入面经</span></RouterLink
           ><AccountMenu display-name="林同学" detail="演示用户 · 本机示例空间" @settings="modelSettings.show" />

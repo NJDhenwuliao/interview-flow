@@ -34,6 +34,9 @@ class LibraryDatabaseTests(unittest.TestCase):
     def test_library_edit_history_idempotency(self):
         _, questions = self.published()
         q = questions[0]
+        light = self.library.detail(self.ta, q["id"], include_sources=False)
+        self.assertEqual(light["title"], q["title"])
+        self.assertEqual(light["sources"], [])
         original = self.library.detail(self.ta, q["id"])["sources"][0]["raw_question"]
         edit = QuestionEdit(row_version=q["row_version"], title="标准题修正版", question_kind="scenario",
                             topic_labels=["事务", "数据库", "事务"], reason="统一学习表述")
@@ -90,6 +93,29 @@ class LibraryDatabaseTests(unittest.TestCase):
         self.assertEqual(str(detail["sources"][0]["document_id"]), str(self.source["id"]))
         with self.db.authenticated(self.ta) as (c, _):
             self.assertEqual(c.scalar(text("SELECT count(*) FROM app.questions WHERE id=:id"), {"id": q["id"]}), 1)
+
+    def test_list_counts_all_sources_while_filtering_matching_sources(self):
+        _, first = self.published()
+        target = first[0]
+        self.source = self.sources.create(self.ta, SourceCreate(title="非演示来源", raw_text=SOURCE+"补充来源",
+            authorization_ack=True), uuid4())
+        self.published()
+        other = self.library.duplicates(self.ta, target["id"])["items"][0]
+        self.library.merge(self.ta, target["id"], MergeInput(row_version=target["row_version"],
+            source_question_id=other["id"], source_row_version=other["row_version"], reason="确认同题"), uuid4())
+        for demo in (True, False):
+            result = self.library.list(self.ta, LibraryFilter(demo=demo))
+            item = next(q for q in result["items"] if q["id"] == target["id"])
+            self.assertEqual(item["source_count"], 2)
+            self.assertEqual(item["matched_source_count"], 1)
+            self.assertFalse(item["is_demo"])
+        all_sources = self.library.list(self.ta, LibraryFilter())
+        item = next(q for q in all_sources["items"] if q["id"] == target["id"])
+        self.assertEqual(item["matched_source_count"], 2)
+        last_page = self.library.list(self.ta, LibraryFilter(page=2))
+        self.assertEqual(last_page["total"], all_sources["total"])
+        self.assertEqual(last_page["items"], [])
+        self.assertEqual(self.library.list(self.tb, LibraryFilter())["total"], 0)
 
     def test_library_withdraw_then_reextract(self):
         job, questions = self.published()
@@ -185,6 +211,8 @@ class LibraryDatabaseTests(unittest.TestCase):
         job = self.jobs.detail(self.ta, jid)
         self.jobs.review(self.ta, jid, ReviewInput(row_version=job["row_version"], action="approve",
                                                   result=ExtractionResult.model_validate(result)))
+        # Match the API's actual query budget, also with a cached generic plan.
+        self.c.execute(text("SET LOCAL statement_timeout='10s'"))
         one = self.library.list(self.ta, LibraryFilter(search="%_", page=1))
         two = self.library.list(self.ta, LibraryFilter(search="%_", page=2))
         self.assertEqual(one["total"], 24)

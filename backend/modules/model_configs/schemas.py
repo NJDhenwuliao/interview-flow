@@ -9,7 +9,9 @@ from backend.infrastructure.models.openai_compatible import BaseURL
 
 
 class ModelInput(InputModel):
-    purpose: Literal["chat", "vision"] = "chat"
+    purpose: Literal["chat", "vision", "answer"] = "chat"
+    recognition_mode: Literal["multimodal", "openai_ocr", "paddleocr", "mistral_ocr"] = "multimodal"
+    ocr_prompt: str = Field(default="OCR:", min_length=1, max_length=1000)
     json_mode: bool = True
     name: str = Field(min_length=1, max_length=80)
     provider: Literal["openai_compatible", "deepseek"] = "deepseek"
@@ -20,6 +22,8 @@ class ModelInput(InputModel):
 
     @model_validator(mode="after")
     def compatible_provider(self):
+        if self.recognition_mode != "multimodal" and self.purpose != "vision":
+            raise ValueError("OCR protocols are only available for image recognition")
         if self.purpose == "vision" and self.provider != "openai_compatible":
             raise ValueError("vision requires an OpenAI-compatible multimodal model")
         if self.provider == "deepseek" and (self.base_url != "https://api.deepseek.com"
@@ -32,6 +36,13 @@ class ModelInput(InputModel):
     def name_valid(cls, value):
         if not value.strip() or "\x00" in value:
             raise ValueError("invalid name")
+        return value.strip()
+
+    @field_validator("ocr_prompt")
+    @classmethod
+    def ocr_prompt_valid(cls, value):
+        if not value.strip() or "\x00" in value:
+            raise ValueError("invalid OCR instruction")
         return value.strip()
 
     @field_validator("api_key")

@@ -43,6 +43,22 @@ beforeEach(() => {
 })
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.clearAllMocks() })
 describe('live interviews', () => {
+  it('submits years and months in canonical months for both experience fields', async () => {
+    const w = await render(LiveInterviewSetup, '/interviews/new')
+    await w.find('input[maxlength="500"]').setValue('后端开发')
+    const fields = w.findAll('.experience-field')
+    await fields[0]!.find('input').setValue('3')
+    await fields[1]!.find('select').setValue('month')
+    await fields[1]!.find('input').setValue('18')
+    vi.mocked(interviewApi.preview).mockResolvedValue({ scope_hash: '0'.repeat(64), candidate_count: 7, reference_count: 0, missing_indexes: 0, topics: [] })
+    await w.findAll('button').find(b => b.text() === '无费用检查范围')!.trigger('click'); await flushPromises()
+    vi.mocked(interviewApi.create).mockRejectedValue(new Error('offline'))
+    await w.find('form').trigger('submit'); await flushPromises()
+    expect(interviewApi.create).toHaveBeenCalledWith(expect.objectContaining({
+      target: expect.objectContaining({ required_experience_months: 36, candidate_experience_months: 18 }),
+    }), expect.any(String))
+    w.unmount()
+  })
   it('uses Unicode code point counts and preserves formal submission key on unknown response', async () => {
     const w = await render(LiveInterviewSession, '/interviews/session')
     expect(answerSlice('A😀中B', 1, 3)).toBe('😀中')

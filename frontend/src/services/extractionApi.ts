@@ -3,7 +3,9 @@ import { request } from './liveApi'
 export interface ModelConfig {
   id: string; name: string; provider: string; model: string; base_url: string; key_hint: string
   enabled: boolean; is_default: boolean; row_version: number
-  purpose?: 'chat' | 'vision'; json_mode?: boolean
+  purpose?: 'chat' | 'vision' | 'answer'; json_mode?: boolean
+  recognition_mode?: 'multimodal' | 'openai_ocr' | 'paddleocr' | 'mistral_ocr'
+  ocr_prompt?: string
 }
 export interface EvidenceField { value: string | null; evidence: string }
 export interface ExtractedQuestion {
@@ -38,12 +40,13 @@ export const jobLabels: Record<Job['status'], string> = {
   withdrawn: '已撤回发布',
 }
 export const extractionApi = {
-  models: async () => (await request<ModelConfig[]>('/model-configs')).filter(m => m.purpose !== 'vision'),
+  models: async () => (await request<ModelConfig[]>('/model-configs')).filter(m => !m.purpose || m.purpose === 'chat'),
+  answerModels: async () => (await request<ModelConfig[]>('/model-configs')).filter(m => m.purpose === 'answer'),
   visionModels: async () => (await request<ModelConfig[]>('/model-configs')).filter(m => m.purpose === 'vision'),
   saveModel: (body: unknown, id?: string) => request<ModelConfig>(
     `/model-configs${id ? '/' + id : ''}`, { method: id ? 'PATCH' : 'POST', body }),
   deleteModel: (model: ModelConfig) => request<void>(`/model-configs/${model.id}?row_version=${model.row_version}`, { method: 'DELETE' }),
-  probe: (id: string) => request<{ ok: boolean }>(`/model-configs/${id}/probe`, { method: 'POST', body: { consent: true }, timeoutMs: 45000 }),
+  probe: (id: string) => request<{ ok: boolean }>(`/model-configs/${id}/probe`, { method: 'POST', body: { consent: true }, timeoutMs: 90000 }),
   create: (source: string, body: { model_config_id: string; source_row_version: number; consent: true }, key: string) =>
     request<{ id: string }>(`/sources/${source}/extractions`, { method: 'POST', body, key }),
   jobs: (page = 1, source = '') => request<Page<Job>>(`/extractions?${new URLSearchParams({ page: String(page), ...(source ? { source } : {}) })}`),

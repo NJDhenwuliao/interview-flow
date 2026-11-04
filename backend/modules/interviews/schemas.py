@@ -59,7 +59,7 @@ class InterviewScope(InputModel):
 class InterviewCreate(InputModel):
     target: InterviewTarget
     scope: InterviewScope = Field(default_factory=InterviewScope)
-    mode: Literal["training", "simulation"] = "simulation"
+    mode: Literal["training", "simulation"] = "training"
     question_limit: int = Field(default=6, ge=1, le=10)
     followup_limit: int = Field(default=2, ge=0, le=2)
     minutes: int = Field(default=30, ge=5, le=90)

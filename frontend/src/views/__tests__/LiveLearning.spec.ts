@@ -77,7 +77,7 @@ describe('learning recall and note editing',()=>{
     vi.mocked(learningApi.attempt).mockResolvedValue({...a,reference_available:false,answer_version_id:null})
     await w.find('form').trigger('submit');await flushPromises()
     expect(w.find('textarea').element.value).toBe('my temporary thought')
-    expect(w.text()).toContain('确认未对照有效参考')
+    expect(w.text()).toContain('本次没有对照有效参考，仅记录你的自报结果')
     w.unmount()
   })
   it('keeps a conflicted note and only advances the edit baseline on explicit reload',async()=>{

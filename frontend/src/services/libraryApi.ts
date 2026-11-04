@@ -1,11 +1,14 @@
 import { request } from './liveApi'
 import type { ExtractedQuestion, Page } from './extractionApi'
+import { libraryCacheRevision } from './libraryCache'
+import { useAuthStore } from '@/stores/auth'
 
 export interface Term { id: string; kind: 'company' | 'role'; name: string }
 export interface LibraryQuestion {
   id: string; question_version_id: string; row_version: number; version_no: number; title: string
   question_kind: ExtractedQuestion['kind']; topic_labels: string[]; created_at: string
   source_count?: number; matched_source_count?: number
+  is_favorite?: boolean
 }
 export interface QuestionSource {
   occurrence_id: string; raw_question: string; question_origin: string; extraction_job_id: string
@@ -37,12 +40,29 @@ export const origins: Record<string, string> = { directly_asked: '真实被问',
 export const employments: Record<string, string> = { internship: '实习', regular: '正式', unknown: '未知' }
 export const recruitments: Record<string, string> = { campus: '校招', social: '社招', unknown: '未知' }
 const path = (id: string) => `/questions/${encodeURIComponent(id)}`
+type QuestionPage = Page<LibraryQuestion> & { total: number }
+const pages = new Map<string, { revision: number; storedAt: number; value: QuestionPage }>()
+let cachedOwner = ''
+async function listQuestions(filters: LibraryFilters, page: number, signal?: AbortSignal, force = false) {
+  const owner = useAuthStore().user?.id || ''
+  if (owner !== cachedOwner) { pages.clear(); cachedOwner = owner }
+  const query = new URLSearchParams(libraryQuery(filters, page)).toString()
+  const revision = libraryCacheRevision()
+  const cached = pages.get(query)
+  // Bound staleness for changes published by background workers or another device.
+  if (!force && owner && cached?.revision === revision && Date.now()-cached.storedAt < 300000) return structuredClone(cached.value)
+  const value = await request<QuestionPage>(`/questions?${query}`, { signal })
+  if (owner && cachedOwner === owner && revision === libraryCacheRevision() && !signal?.aborted) {
+    if (pages.size >= 20) pages.delete(pages.keys().next().value!)
+    pages.set(query, { revision, storedAt: Date.now(), value: structuredClone(value) })
+  }
+  return value
+}
 export const libraryApi = {
-  list: (filters: LibraryFilters, page: number, signal?: AbortSignal) =>
-    request<Page<LibraryQuestion> & { total: number }>(`/questions?${new URLSearchParams(libraryQuery(filters, page))}`, { signal }),
+  list: listQuestions,
   terms: () => request<Term[]>('/library-terms'),
   createTerm: (kind: Term['kind'], name: string) => request<Term>('/library-terms', { method: 'POST', body: { kind, name } }),
-  detail: (id: string) => request<QuestionDetail>(path(id)),
+  detail: (id: string, includeSources = true) => request<QuestionDetail>(`${path(id)}${includeSources ? '' : '?include_sources=false'}`),
   sources: (id: string, page = 1) => request<Page<QuestionSource>>(`${path(id)}/sources?page=${page}`),
   history: (id: string, page = 1) => request<Page<Change>>(`${path(id)}/history?page=${page}`),
   duplicates: (id: string) => request<{ items: LibraryQuestion[]; has_more: boolean }>(`${path(id)}/duplicates`),

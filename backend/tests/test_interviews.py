@@ -10,6 +10,18 @@ from backend.tests import test_api as http_fixture
 
 
 class InterviewSchemaTests(unittest.TestCase):
+    def test_training_plan_uses_only_frozen_questions_without_model_call(self):
+        from backend.modules.interviews.runtime import InterviewRuntime
+        runtime = InterviewRuntime(Mock(), {}, Mock())
+        runtime.step = Mock()
+        runtime._model = Mock()
+        runtime.plan({"session": {"question_limit": 1, "settings": {"target": {"topics": ["事务"]}}},
+                      "candidates": [{"id": "b", "valid": True, "topics": []},
+                                     {"id": "a", "valid": True, "topics": ["事务"]}]})
+        runtime._model.assert_not_called()
+        self.assertEqual(runtime.step.call_args.kwargs["items"][0]["candidate_id"], "a")
+        self.assertEqual(runtime.step.call_args.kwargs["origin"], "training_rules")
+
     def assessment(self, **changes):
         value = {"dimension": "expression", "state": "scored", "score": 3,
                  "rationale": "组织清楚", "answer_evidence": [{"kind": "quote", "start": 0, "end": 2, "quote": "😀中"}]}

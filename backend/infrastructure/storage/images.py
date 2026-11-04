@@ -68,6 +68,13 @@ class LocalImageStorage:
     def remove(self, key):
         self.path(key).unlink(missing_ok=True)
 
+    def ocr_image(self, key):
+        """Dedicated OCR reads the entire sanitized image once, without overlap."""
+        image = self.path(key)
+        if image.stat().st_size > 24 * 1024 * 1024:
+            raise ApiError(422, "IMAGE_SIZE_LIMIT", "识别图片过大，请拆分后录入")
+        return [(0, 0, "data:image/jpeg;base64," + base64.b64encode(image.read_bytes()).decode())]
+
     def tiles(self, key):
         """Full resolution horizontal/vertical tiles, with real overlap, one paid call."""
         parts = []

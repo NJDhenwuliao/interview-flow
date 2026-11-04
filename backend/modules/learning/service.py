@@ -7,7 +7,7 @@ from sqlalchemy.exc import DBAPIError
 
 from backend.core.errors import ApiError
 from backend.modules.learning.schemas import ReviewCreate
-from backend.modules.library.service import QUESTION, EVIDENCE, get_question
+from backend.modules.library.service import QUESTION, filter_evidence, get_question
 from backend.modules.answers.service import ANSWER, answer_detail
 from backend.modules.references.service import digest
 from backend.modules.sources.service import lock_workspace
@@ -71,7 +71,7 @@ def scope(filters):
         qwhere += " AND v.question_kind=:kind"
     if filters.topic:
         qwhere += " AND :topic=ANY(v.topic_labels)"
-    return f"""WITH evidence AS ({EVIDENCE}), visible AS ({QUESTION}{qwhere}
+    return f"""WITH evidence AS ({filter_evidence(filters)}), visible AS MATERIALIZED ({QUESTION}{qwhere}
       AND EXISTS(SELECT 1 FROM evidence e WHERE e.question_id=q.id AND {' AND '.join(conditions) or 'true'}))""", params
 
 

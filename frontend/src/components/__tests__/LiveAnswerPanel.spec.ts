@@ -11,10 +11,10 @@ vi.mock('@/services/answerApi', async original => {
   const actual = await original<typeof import('@/services/answerApi')>()
   return { ...actual, answerApi: {
     answers: vi.fn(), answer: vi.fn(), jobs: vi.fn(), references: vi.fn(), preview: vi.fn(),
-    generate: vi.fn(), job: vi.fn(), revise: vi.fn(), action: vi.fn(), cancel: vi.fn(),
+    generate: vi.fn(), generateGeneral: vi.fn(), job: vi.fn(), revise: vi.fn(), action: vi.fn(), cancel: vi.fn(),
   } }
 })
-vi.mock('@/services/extractionApi', () => ({ extractionApi: { models: vi.fn() } }))
+vi.mock('@/services/extractionApi', () => ({ extractionApi: { answerModels: vi.fn(), models: vi.fn().mockResolvedValue([]) } }))
 vi.mock('@/services/retrievalApi', () => ({ retrievalApi: {
   configs: vi.fn().mockResolvedValue([]), createPreview: vi.fn(), preview: vi.fn(), previews: vi.fn(),
 } }))
@@ -35,13 +35,63 @@ async function render(withAnswer = true) {
     { path: '/', component: LiveAnswerPanel }, { path: '/login', component: { template: '<p>login</p>' } },
   ] })
   await router.push('/')
-  const wrapper = mount(LiveAnswerPanel, { props: { questionId: 'q' }, global: { plugins: [router] } })
+  const wrapper = mount(LiveAnswerPanel, { props: { questionId: 'q', questionVersionId: 'qv' }, global: { plugins: [router] } })
   await flushPromises()
   return wrapper
 }
 afterEach(() => { vi.clearAllMocks(); vi.useRealTimers(); vi.unstubAllGlobals() })
 
 describe('versioned reference answers', () => {
+  it('opens Ask AI from a reference answer section with its source identity', async () => {
+    const wrapper = await render()
+    await wrapper.findAll('button').find(b => b.text() === '展开答案')!.trigger('click'); await flushPromises()
+    expect(wrapper.find('.study-text').text()).toContain('事务原理')
+    await wrapper.find('.section-ask').trigger('click')
+    expect(wrapper.emitted('ask')?.[0]?.[0]).toMatchObject({ anchor: {
+      question_id: 'q', question_version_id: 'qv', answer_version_id: 'a', answer_section_id: 's', anchor_kind: 'answer_section_whole',
+    } })
+    wrapper.unmount()
+  })
+  it('generates a general answer without loading references or selecting a model', async () => {
+    const wrapper = await render(false)
+    vi.mocked(answerApi.generateGeneral).mockResolvedValue({ id: 'general-job' })
+    await wrapper.findAll('button').find(b => b.text() === '生成答案')!.trigger('click')
+    await wrapper.findAll('button').find(b => b.text() === '确认生成')!.trigger('click'); await flushPromises()
+    expect(answerApi.generateGeneral).toHaveBeenCalledWith('q', 'qv', expect.any(String))
+    expect(answerApi.references).not.toHaveBeenCalled()
+    expect(extractionApi.answerModels).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('排队中')
+    wrapper.unmount()
+  })
+  it('opens general generation while answer state loads without loading references', async () => {
+    let finish!: (value: Awaited<ReturnType<typeof answerApi.answers>>) => void
+    vi.mocked(answerApi.answers).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    vi.mocked(answerApi.references).mockResolvedValue({ items: [], page: 1, has_more: false })
+    vi.mocked(extractionApi.answerModels).mockResolvedValue([])
+    const wrapper = await render(false)
+    await wrapper.findAll('button').find(b => b.text() === '生成答案')!.trigger('click')
+    expect(wrapper.find('[aria-label="生成参考答案"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('通用参考答案')
+    expect(answerApi.references).not.toHaveBeenCalled()
+    finish({ items: [], page: 1, has_more: false }); await flushPromises()
+    expect(answerApi.references).not.toHaveBeenCalled()
+    expect(answerApi.generate).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+  it('opens generation immediately and exposes loading failures with retry', async () => {
+    const wrapper = await render(false)
+    let reject!: (error: Error) => void
+    vi.mocked(answerApi.references).mockImplementationOnce(() => new Promise((_, fail) => { reject = fail }))
+    vi.mocked(extractionApi.answerModels).mockResolvedValue([])
+    await wrapper.findAll('button').find(b => b.text() === '生成答案')!.trigger('click')
+    await wrapper.find('input[type=checkbox]').setValue(true)
+    expect(wrapper.find('[aria-label="生成参考答案"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('正在读取模型与参考资料')
+    reject(new Error('参考资料暂不可用')); await flushPromises()
+    expect(wrapper.text()).toContain('参考资料暂不可用')
+    expect(wrapper.findAll('button').some(b => b.text() === '重新加载配置')).toBe(true)
+    wrapper.unmount()
+  })
   it('does not generate or fetch answer bodies on initial collapsed render', async () => {
     const wrapper = await render()
     expect(answerApi.generate).not.toHaveBeenCalled()
@@ -70,12 +120,12 @@ describe('versioned reference answers', () => {
     wrapper.unmount()
   })
 
-  it('requires evidence preview and explicit consent, reuses key after lost response', async () => {
+  it('requires optional evidence preview and reuses key after lost response', async () => {
     const wrapper = await render(false)
     vi.mocked(answerApi.references).mockResolvedValue({ items: [{
       id: 'r', title: '参考文档', version_no: 1, version_id: 'v', row_version: 1, is_demo: true, metadata,
     }], has_more: false, page: 1 })
-    vi.mocked(extractionApi.models).mockResolvedValue([{ id: 'm', name: '模型', provider: 'deepseek',
+    vi.mocked(extractionApi.answerModels).mockResolvedValue([{ id: 'm', name: '模型', provider: 'deepseek',
       base_url:'https://api.deepseek.com', model: 'deepseek-chat',
       key_hint: '***', enabled: true, is_default: true, row_version: 1 }])
     vi.mocked(retrievalApi.createPreview).mockResolvedValue({ id: 'p' })
@@ -84,10 +134,12 @@ describe('versioned reference answers', () => {
       effective_strategy: 'keyword', fallback_reason: null, error_code: null, expires_at: new Date(Date.now()+1800000).toISOString() })
     await wrapper.findAll('button').find(b => b.text() === '生成答案')!.trigger('click'); await flushPromises()
     await wrapper.find('input[type=checkbox]').setValue(true)
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('默认参考答案模型')
+    await wrapper.findAll('input[type=checkbox]')[1]!.setValue(true)
     await wrapper.findAll('button').find(b => b.text().startsWith('预览参考片段'))!.trigger('click'); await flushPromises()
     const generate = () => wrapper.findAll('button').find(b => b.text() === '确认生成')!
-    expect(generate().attributes('disabled')).toBeDefined()
-    await wrapper.findAll('input[type=checkbox]')[1]!.setValue(true)
+    expect(generate().attributes('disabled')).toBeUndefined()
     vi.mocked(answerApi.generate).mockRejectedValue(new Error('响应中断'))
     await generate().trigger('click'); await flushPromises()
     expect(vi.mocked(answerApi.generate).mock.calls[0]![1]).toEqual({

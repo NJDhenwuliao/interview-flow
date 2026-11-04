@@ -5,7 +5,7 @@ import AppDialog from '@/components/AppDialog.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import ImageImportPanel from '@/components/ImageImportPanel.vue'
 import { imageApi, imageUrl } from '@/services/imageApi'
-import { ApiError, liveApi, type SourceDetail, type SourcePage, type SourceSummary, type VersionSummary } from '@/services/liveApi'
+import { ApiError, liveApi, type SourceDetail, type SourcePage, type VersionSummary } from '@/services/liveApi'
 
 const route = useRoute()
 const router = useRouter()
@@ -23,30 +23,28 @@ const editing = ref(false)
 const deleting = ref(false)
 const busy = ref(false)
 const conflict = ref(false)
-const duplicates = ref<SourceSummary[]>([])
-const allowDuplicate = ref(false)
 const versions = ref<VersionSummary[]>([])
 const historyPage = ref(1)
 const moreHistory = ref(false)
 const oldVersion = ref<(VersionSummary & { raw_text: string }) | null>(null)
-const form = reactive({ title: '', raw_text: '', is_demo: false, authorization_ack: false })
-const inputMode = ref<'text' | 'image'>('text')
-const imageActivated = ref(false)
+const previewImage = ref('')
+const confirmDiscard = ref(false)
+const form = reactive({ title: '', raw_text: '' })
+const imageHistory = ref<InstanceType<typeof ImageImportPanel>>()
 const imagePanel = ref<InstanceType<typeof ImageImportPanel>>()
 const sourceImages = ref<{ asset_id: string; ordinal: number }[]>([])
 const creating = computed(() => route.query.import === '1')
 const selectedId = computed(() => typeof route.query.source === 'string' ? route.query.source : '')
 const dialogOpen = computed(() => creating.value || !!selectedId.value)
 const pages = computed(() => Math.max(1, Math.ceil(result.value.total / 20)))
-const dirty = computed(() => creating.value
-  ? !!form.title || !!form.raw_text
-  : editing.value && (form.title !== detail.value?.title || form.raw_text !== detail.value?.raw_text))
+const dirty = computed(() => editing.value && (form.title !== detail.value?.title || form.raw_text !== detail.value?.raw_text))
 let listController: AbortController | null = null
 let detailController: AbortController | null = null
 let detailGeneration = 0
 let attempt: { signature: string; key: string } | null = null
 let active = true
 let internalNavigation = false
+let discardDecision: ((allowed: boolean) => void) | null = null
 
 function message(e: unknown) {
   if (e instanceof ApiError) return e.message + (e.requestId ? `（请求 ${e.requestId.slice(0, 8)}）` : '')
@@ -75,7 +73,6 @@ function runSearch() {
   if (!changed) void loadList()
 }
 watch([page, search], () => void loadList(), { immediate: true })
-watch(() => form.raw_text, () => { duplicates.value = []; allowDuplicate.value = false })
 
 async function readSelection() {
   const generation = ++detailGeneration
@@ -85,8 +82,7 @@ async function readSelection() {
   sourceImages.value = []
   oldVersion.value = null; versions.value = []; historyPage.value = 1
   error.value = ''; conflict.value = false; attempt = null
-  duplicates.value = []; allowDuplicate.value = false
-  Object.assign(form, { title: '', raw_text: '', is_demo: false, authorization_ack: false })
+  Object.assign(form, { title: '', raw_text: '' })
   if (creating.value || !selectedId.value) { detailLoading.value = false; return }
   detailLoading.value = true
   const id = selectedId.value
@@ -109,7 +105,17 @@ function edit() {
   form.title = detail.value.title; form.raw_text = detail.value.raw_text
   editing.value = true; error.value = ''; conflict.value = false; oldVersion.value = null
 }
-function canLeave() { return !busy.value && !imagePanel.value?.busy && (!(dirty.value || imagePanel.value?.dirty) || window.confirm('有尚未保存的内容，确定离开吗？')) }
+function canLeave() {
+  if (busy.value || imagePanel.value?.busy || imageHistory.value?.busy) return false
+  if (!(dirty.value || imagePanel.value?.dirty)) return true
+  confirmDiscard.value = true
+  return new Promise<boolean>(resolve => { discardDecision = resolve })
+}
+function decideDiscard(allowed: boolean) {
+  confirmDiscard.value = false
+  discardDecision?.(allowed)
+  discardDecision = null
+}
 async function close() { await router.replace({ query: {} }) }
 onBeforeRouteLeave(canLeave)
 onBeforeRouteUpdate((to, from) => {
@@ -127,24 +133,13 @@ function keyFor(signature: string) {
 }
 async function save() {
   if (busy.value || !form.title.trim() || !form.raw_text.trim()) return
-  if (creating.value && !form.authorization_ack) return
   busy.value = true; error.value = ''; conflict.value = false
   const generation = detailGeneration
   try {
     let saved: SourceDetail
-    if (creating.value) {
-      const body = { title: form.title, raw_text: form.raw_text, is_demo: form.is_demo, authorization_ack: true as const,
-        ...(allowDuplicate.value ? { allow_duplicate: true } : {}) }
-      if (!allowDuplicate.value && attempt?.signature !== JSON.stringify(['create', body])) {
-        duplicates.value = (await liveApi.duplicates(body)).items
-        if (duplicates.value.length) { error.value = '已有相同正文。请查看已有资料，或勾选确认保留副本后再次保存。'; return }
-      }
-      saved = await liveApi.create(body, keyFor(JSON.stringify(['create', body])))
-    } else {
-      if (!detail.value) return
-      const body = { title: form.title, raw_text: form.raw_text, row_version: detail.value.row_version }
-      saved = await liveApi.update(detail.value.id, body, keyFor(JSON.stringify(['update', detail.value.id, body])))
-    }
+    if (!detail.value) return
+    const body = { title: form.title, raw_text: form.raw_text, row_version: detail.value.row_version }
+    saved = await liveApi.update(detail.value.id, body, keyFor(JSON.stringify(['update', detail.value.id, body])))
     if (!active || generation !== detailGeneration) return
     attempt = null; editing.value = false
     form.title = ''; form.raw_text = ''
@@ -158,6 +153,17 @@ async function save() {
       conflict.value = e instanceof ApiError && e.code === 'VERSION_CONFLICT'
     }
   } finally { if (active) busy.value = false }
+}
+async function textSaved(id?: string) {
+  notice.value = '已保存到个人资料库。原文保存不会调用模型；现在可以查看资料或发起 AI 整理。'
+  await loadList()
+  if (id) await navigateAfterSave({ source: id })
+}
+async function imageAccepted(id: string) {
+  notice.value = '面经已登记，识别与整理会在后台继续，可在导入进度中查看。'
+  await navigateAfterSave({})
+  await imageHistory.value?.refresh()
+  await imageHistory.value?.open({ id } as import('@/services/imageApi').ImageImport)
 }
 async function reloadLatest() {
   // Keep the user's unsaved text, but show the new original and update CAS version.
@@ -213,10 +219,10 @@ onBeforeUnmount(() => { active = false; detailGeneration++; listController?.abor
 
 <template>
   <div class="page">
-    <div class="page-title"><div><div class="eyebrow">PRIVATE SOURCE LIBRARY</div><h1>我的面经资料</h1><p>先保留真实原文，让每次修改都有迹可循。</p></div><div class="form-actions"><button class="button secondary" @click="imageActivated = true; inputMode = 'image'">图片录入</button><button class="button primary" @click="router.replace({ query: { import: '1' } })"><AppIcon name="Plus" />录入文本面经</button></div></div>
-    <ImageImportPanel v-if="imageActivated" v-show="inputMode === 'image'" ref="imagePanel" @saved="() => { if (!loading) void loadList() }" />
+    <div class="page-title"><div><div class="eyebrow">PRIVATE SOURCE LIBRARY</div><h1>我的面经资料</h1><p>先保留真实原文，让每次修改都有迹可循。</p></div><div class="form-actions"><button class="button primary" @click="router.replace({ query: { import: '1' } })"><AppIcon name="Plus" />录入面经</button></div></div>
     <div class="live-notice"><AppIcon name="ShieldCheck" :size="17" /><span>仅自己可见 · 保存原文不会调用模型。详情中的“AI 整理”需要单独确认；修改原文会使旧版抽取及派生题目失效。</span></div>
     <p v-if="notice" class="success-text" role="status">{{ notice }}</p>
+    <ImageImportPanel ref="imageHistory" :form-visible="false" @saved="() => { if (!loading) void loadList() }" />
     <form class="material-tools" @submit.prevent="runSearch"><label class="search-input"><AppIcon name="Search" :size="16" /><input v-model="searchInput" maxlength="120" aria-label="搜索标题" placeholder="搜索面经标题…" /></label><button class="button secondary" type="submit">搜索</button><span class="muted text-small">{{ result.total }} 份资料</span></form>
     <div v-if="listError" class="empty-state" role="alert"><p>{{ listError }}</p><button class="button primary" @click="loadList">重新加载</button></div>
     <div v-else class="table-wrap" :aria-busy="loading">
@@ -231,26 +237,23 @@ onBeforeUnmount(() => { active = false; detailGeneration++; listController?.abor
     </div>
     <div class="pagination"><span>共 {{ result.total }} 份 · 第 {{ page }} / {{ pages }} 页</span><div><button class="button secondary" :disabled="loading || page <= 1" @click="page--">上一页</button><button class="button secondary" :disabled="loading || page >= pages" @click="page++">下一页</button></div></div>
 
-    <AppDialog :open="dialogOpen && !deleting" :title="creating ? '录入文本面经' : editing ? '编辑资料 · 保留历史版本' : '面经资料详情'" wide @close="close">
+    <AppDialog :open="dialogOpen && !deleting" :title="creating ? '录入面经' : editing ? '编辑资料 · 保留历史版本' : '面经资料详情'" wide @close="close">
       <p v-if="detailLoading" role="status">正在读取资料和版本…</p>
       <template v-else>
-        <form v-if="creating || editing" @submit.prevent="save">
+        <ImageImportPanel v-if="creating" ref="imagePanel" :history-visible="false" @saved="textSaved" @accepted="imageAccepted" />
+        <form v-else-if="editing" @submit.prevent="save">
           <div class="form-grid"><label class="field full"><span>标题 *</span><input v-model="form.title" required maxlength="120" :disabled="busy" placeholder="例如：后端开发一面复盘" /></label><label class="field full"><span>面经原文 *</span><textarea v-model="form.raw_text" required maxlength="20000" rows="12" :disabled="busy" placeholder="粘贴问题、流程及原始上下文，不必先完成分类。" /><small class="muted">{{ form.raw_text.length }} / 20000</small></label></div>
-          <template v-if="creating"><label class="check-label consent"><input v-model="form.is_demo" type="checkbox" :disabled="busy" />这是演示/自编材料，不作为真实面试统计样本</label><label class="check-label consent"><input v-model="form.authorization_ack" type="checkbox" required :disabled="busy" />我有权使用这些内容，同意将正文保存到个人资料库（不是仅存在当前浏览器）。</label></template>
           <details v-if="editing && detail" class="current-original"><summary>核对当前服务器原文（v{{ detail.version_no }}）</summary><h3>{{ detail.title }}</h3><pre>{{ detail.raw_text }}</pre></details>
           <p v-if="error" class="error-text" role="alert">{{ error }}</p>
-          <div v-if="creating && duplicates.length" class="current-original">
-            <h3>发现相同正文</h3><button v-for="item in duplicates" :key="item.id" class="version-row" type="button" @click="router.replace({ query: { source: item.id } })">{{ item.title }} · v{{ item.version_no }} → 查看已有资料</button>
-            <label class="check-label"><input v-model="allowDuplicate" type="checkbox" :disabled="busy" />我确认需要保留副本；这不代表独立面试样本。</label>
-          </div>
           <button v-if="conflict" class="button secondary" type="button" :disabled="busy" @click="reloadLatest">保留草稿并读取最新版本</button>
-          <div class="form-actions"><button class="button secondary" type="button" :disabled="busy" @click="close">取消</button><button class="button primary" type="submit" :disabled="busy || conflict || (creating && !form.authorization_ack)">{{ busy ? '正在保存…' : creating ? '保存到个人资料库' : '保存修改' }}</button></div>
+          <div class="form-actions"><button class="button secondary" type="button" :disabled="busy" @click="close">取消</button><button class="button primary" type="submit" :disabled="busy || conflict">{{ busy ? '正在保存…' : '保存修改' }}</button></div>
         </form>
         <div v-else-if="detail" class="source-detail">
           <div class="tag-row"><span class="tag green">已保存 · 待整理</span><span class="tag">仅自己</span><span v-if="detail.is_demo" class="tag orange">演示材料</span></div>
           <h2>{{ detail.title }}</h2><p class="muted text-small">录入于 {{ date(detail.created_at) }} · 当前版本 v{{ detail.version_no }}</p>
           <p class="source-original">{{ detail.raw_text }}</p>
-          <div v-if="sourceImages.length" class="source-images"><h3>来源图片</h3><a v-for="image in sourceImages" :key="image.asset_id" :href="imageUrl(image.asset_id)" target="_blank" rel="noopener"><img :src="imageUrl(image.asset_id)" :alt="`面经原图${image.ordinal + 1}`" /></a></div>
+          <p v-if="notice" class="success-text" role="status">{{ notice }}</p>
+          <div v-if="sourceImages.length" class="source-images"><h3>来源图片</h3><img v-for="image in sourceImages" :key="image.asset_id" :src="imageUrl(image.asset_id)" :alt="`面经原图${image.ordinal + 1}`" @dblclick="previewImage = imageUrl(image.asset_id)" /></div>
           <div class="form-actions"><button class="button danger" :disabled="busy" @click="deleting = true">移除资料</button><button class="button secondary" :disabled="busy" @click="edit">编辑原文</button><button class="button primary" :disabled="busy" @click="router.push({ path: '/extractions', query: { source: detail.id } })">AI 整理</button></div>
           <section class="version-history"><h3>历史版本</h3><p class="muted text-small">正文修改产生新版本；旧版本只读，不自动覆盖当前内容。</p><button v-for="version in versions" :key="version.id" class="version-row" :disabled="busy" @click="showVersion(version.version_no)"><strong>v{{ version.version_no }}</strong><span>{{ version.title_snapshot }}</span><small>{{ date(version.created_at) }}</small></button>
             <div class="form-actions"><button class="button secondary" :disabled="busy || historyPage <= 1" @click="historyPageTo(historyPage - 1)">上一页版本</button><button class="button secondary" :disabled="busy || !moreHistory" @click="historyPageTo(historyPage + 1)">下一页版本</button></div>
@@ -266,6 +269,11 @@ onBeforeUnmount(() => { active = false; detailGeneration++; listController?.abor
       <p v-if="error" class="error-text" role="alert">{{ error }}</p>
       <div class="form-actions"><button class="button secondary" :disabled="busy" @click="deleting = false">取消</button><button class="button danger" :disabled="busy" @click="remove">{{ busy ? '正在移除…' : '确认移除' }}</button></div>
     </AppDialog>
+    <AppDialog :open="!!previewImage" title="面经原图" wide @close="previewImage = ''"><img v-if="previewImage" class="image-preview" :src="previewImage" alt="面经原图预览" /></AppDialog>
+    <AppDialog :open="confirmDiscard" title="放弃未保存的内容？" @close="decideDiscard(false)">
+      <p>当前录入或编辑内容尚未保存，离开后这些内容将丢失。</p>
+      <div class="form-actions"><button class="button secondary" @click="decideDiscard(false)">继续编辑</button><button class="button danger" @click="decideDiscard(true)">放弃并离开</button></div>
+    </AppDialog>
   </div>
 </template>
 <style scoped>
@@ -280,6 +288,6 @@ onBeforeUnmount(() => { active = false; detailGeneration++; listController?.abor
 .current-original summary { cursor: pointer; color: var(--primary); }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; line-height: 1.9; }
 .source-original { overflow-wrap: anywhere; }
-.source-images img { width:140px; height:180px; object-fit:contain; border:1px solid var(--line); margin:8px; border-radius:8px; }
+.source-images img { width:140px; height:180px; object-fit:contain; border:1px solid var(--line); margin:8px; border-radius:8px;cursor:zoom-in }.image-preview{display:block;max-width:100%;max-height:76vh;object-fit:contain;margin:auto}
 @media(max-width:640px) { .page-title { flex-direction:column; gap:14px; }.page-title .form-actions { margin:0; }.version-row { flex-wrap: wrap; } .version-row small { width: 100%; } }
 </style>

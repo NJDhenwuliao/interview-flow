@@ -1,3 +1,5 @@
+import { invalidateLibraryCache } from './libraryCache'
+
 export interface CurrentUser {
   id: string
   workspace_id: string
@@ -39,7 +41,8 @@ export interface SourceCreate {
 export interface SourceUpdate { title: string; raw_text: string; row_version: number }
 
 export class ApiError extends Error {
-  constructor(public status: number, public code: string, message: string, public requestId = '') {
+  constructor(public status: number, public code: string, message: string, public requestId = '',
+    public retryAfter: number | null = null) {
     super(message)
   }
 }
@@ -62,16 +65,21 @@ export async function request<T>(
   })
   if (!response.ok) {
     const value = await response.json().catch(() => null)
+    const retryHeader = response.headers.get('Retry-After')
+    const retryAfter = retryHeader && /^\d+$/.test(retryHeader) ? Number(retryHeader) : null
     const error = new ApiError(
       response.status, value?.error?.code || 'HTTP_ERROR',
       value?.error?.message || `请求失败（${response.status}），请稍后重试`,
       value?.error?.request_id || response.headers.get('X-Request-ID') || '',
+      retryAfter !== null && Number.isSafeInteger(retryAfter) && retryAfter > 0 ? retryAfter : null,
     )
     if (response.status === 401 && !['/auth/login', '/auth/register'].includes(path)) {
+      invalidateLibraryCache()
       window.dispatchEvent(new Event('interviewflow:unauthorized'))
     }
     throw error
   }
+  if (method !== 'GET') invalidateLibraryCache()
   return response.status === 204 ? undefined as T : response.json()
 }
 
