@@ -4,7 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Header, Query, Request
 
-from backend.modules.answers.schemas import AnswerCreate, GeneralAnswerCreate, AnswerRevision, AnswerAction
+from backend.modules.answers.schemas import AnswerCreate, GeneralAnswerCreate, BatchAnswerCreate, AnswerRevision, AnswerAction
 from backend.modules.retrieval.schemas import FixedAnswerCreate
 
 Page = Annotated[int, Query(ge=1, le=100000)]
@@ -20,6 +20,16 @@ def answer_router(config):
     def write(request):
         user = request.app.state.auth.me(token(request))
         request.app.state.rates.check("reference-answer-write", str(user["id"]), 60, 60)
+
+    @router.post("/answer-jobs/batch", status_code=202)
+    def create_batch(payload: BatchAnswerCreate, request: Request, idempotency_key: Key):
+        write(request)
+        request.app.state.gateway.vault.cipher()
+        return request.app.state.answer_jobs.create_batch(token(request), payload, idempotency_key)
+
+    @router.get('/answer-jobs/status')
+    def batch_status(request: Request, ids: Annotated[list[UUID], Query(min_length=1,max_length=20)]):
+        return request.app.state.answer_jobs.batch_status(token(request), ids)
 
     @router.post("/questions/{qid}/answer-jobs", status_code=202)
     def create_job(qid: UUID, payload: GeneralAnswerCreate | FixedAnswerCreate | AnswerCreate, request: Request, idempotency_key: Key):

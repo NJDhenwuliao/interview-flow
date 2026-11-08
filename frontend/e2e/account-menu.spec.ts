@@ -8,6 +8,7 @@ async function stubApi(page: Page) {
   await page.route('**/api/v1/**', async route => {
     const path = new URL(route.request().url()).pathname
     const body = path.endsWith('/auth/me') ? user
+      : path.endsWith('/profile') ? { data: {}, row_version: 0, latest_resume_id: null }
       : path.endsWith('/model-configs') || path.endsWith('/embedding-configs') ? []
         : path.endsWith('/image-imports') ? { items: [], page: 1, has_more: false }
         : path.endsWith('/sources') ? { items: [], page: 1, page_size: 20, total: 0 }
@@ -16,6 +17,26 @@ async function stubApi(page: Page) {
     await route.fulfill({ json: body })
   })
 }
+
+test('personal information opens from account menu and keeps the business draft', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', error => errors.push(error.message))
+  await stubApi(page)
+  await page.goto('/references')
+  await page.getByRole('button', { name: '添加参考资料', exact: true }).click()
+  await page.getByLabel('正文（最多30000字符）').fill('未保存的笔记')
+  const originalUrl = page.url()
+  await page.getByRole('button', { name: `${user.display_name}，账号菜单` }).click()
+  await page.getByRole('menuitem', { name: /个人信息/ }).click()
+  const dialog = page.getByRole('dialog', { name: '个人信息', exact: true })
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByRole('textbox', { name: '项目经历', exact: true })).toBeEnabled()
+  expect(page.url()).toBe(originalUrl)
+  await dialog.getByRole('button', { name: '关闭对话框', exact: true }).click()
+  await expect(dialog).not.toBeVisible()
+  await expect(page.getByLabel('正文（最多30000字符）')).toHaveValue('未保存的笔记')
+  expect(errors).toEqual([])
+})
 
 test('account menu opens settings in place, traps focus and restores it after Escape', async ({ page }) => {
   const errors: string[] = []

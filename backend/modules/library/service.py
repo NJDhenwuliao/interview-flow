@@ -14,6 +14,12 @@ EVIDENCE = """
    o.extraction_job_id,j.document_id,j.document_version_id,j.review_origin,d.title AS source_title,d.is_demo,
    s.text_content AS evidence,s.char_start,s.char_end,s.asset_id,s.page_no,r.id AS round_id,r.case_id,
    p.company_raw,p.role_raw,p.extensions->'evidence_fields' AS raw_fields,
+   cv.id AS case_version_id,cv.candidate_experience_months,p.id AS profile_version_id,
+   p.experience_rule,p.experience_min_months,p.experience_max_months,
+   COALESCE((SELECT jsonb_agg(to_jsonb(img) ORDER BY img.ordinal) FROM (
+     SELECT a.id AS asset_id,al.ordinal FROM app.document_asset_links al JOIN app.assets a ON a.id=al.asset_id
+     WHERE al.document_version_id=j.document_version_id AND a.deleted_at IS NULL AND a.scan_state='clean'
+       AND a.mime_type IN ('image/png','image/jpeg','image/webp') ORDER BY al.ordinal LIMIT 20) img),'[]') AS images,
    a.version_no AS classification_version,a.company_id,a.role_id,
    co.name AS company,ro.name AS role,COALESCE(a.employment,'unknown') AS employment,
    COALESCE(a.recruitment,'unknown') AS recruitment,a.reason AS classification_reason
@@ -32,15 +38,20 @@ EVIDENCE = """
  LEFT JOIN app.library_terms ro ON ro.id=a.role_id
  WHERE l.status='accepted' AND l.valid_to IS NULL AND o.review_state='approved' AND o.invalidated_at IS NULL
 """
-QUESTION = """SELECT q.id,q.current_version_id AS question_version_id,q.row_version,q.created_at,v.version_no,v.title,v.question_kind,v.topic_labels
- FROM app.questions q JOIN app.question_versions v ON v.id=q.current_version_id
- WHERE q.status='approved' AND q.deleted_at IS NULL AND app.library_question_visible(q.id)"""
+QUESTION = """WITH authorized_questions AS MATERIALIZED (
+   SELECT id,current_version_id,row_version,created_at FROM app.questions
+   WHERE status='approved' AND deleted_at IS NULL AND app.library_question_visible(id)),
+ authorized_versions AS MATERIALIZED (
+   SELECT id,version_no,title,question_kind,topic_labels FROM app.question_versions)
+ SELECT q.id,q.current_version_id AS question_version_id,q.row_version,q.created_at,v.version_no,v.title,v.question_kind,v.topic_labels
+ FROM authorized_questions q JOIN authorized_versions v ON v.id=q.current_version_id WHERE true"""
 
 # Listing only needs source counts and classification filters. Loading the full
 # evidence graph here repeats source/identity RLS checks through unrelated detail
 # tables, even though none of their text or metadata is returned by this endpoint.
 LIST_EVIDENCE = """
- SELECT l.question_id,o.id AS occurrence_id,o.question_origin,d.is_demo
+ SELECT l.question_id,o.id AS occurrence_id,o.question_origin,d.is_demo,
+   j.document_id,j.document_version_id,j.review_origin
  FROM app.occurrence_question_links l
  JOIN app.question_occurrences o ON o.id=l.occurrence_id
  JOIN app.extraction_jobs j ON j.id=o.extraction_job_id AND j.status='approved'
@@ -49,16 +60,22 @@ LIST_EVIDENCE = """
 """
 
 
-def filter_evidence(filters):
+def filter_evidence(filters, *, classification=False):
     """Avoid the evidence display graph for list/learning/training filters."""
-    if not any(getattr(filters, name) is not None for name in
+    if not classification and not any(getattr(filters, name) is not None for name in
                ("company_id", "role_id", "employment", "recruitment")):
         return LIST_EVIDENCE
-    return f"""SELECT e.*,a.company_id,a.role_id,
+    # RLS causes severe row underestimates on real workspaces. Compute each
+    # authorized relation once before joining, rather than nested-loop rescans
+    # of the classification/source policy graph for every occurrence.
+    return f"""WITH source_rows AS MATERIALIZED ({LIST_EVIDENCE}),
+      latest AS MATERIALIZED (
+        SELECT DISTINCT ON (occurrence_id) occurrence_id,company_id,role_id,employment,recruitment,version_no
+        FROM app.occurrence_classifications WHERE workspace_id=app.request_workspace_id()
+        ORDER BY occurrence_id,version_no DESC)
+      SELECT e.*,a.company_id,a.role_id,a.version_no AS classification_version,
       COALESCE(a.employment,'unknown') AS employment,COALESCE(a.recruitment,'unknown') AS recruitment
-      FROM ({LIST_EVIDENCE}) e LEFT JOIN LATERAL (
-        SELECT company_id,role_id,employment,recruitment FROM app.occurrence_classifications
-        WHERE occurrence_id=e.occurrence_id ORDER BY version_no DESC LIMIT 1) a ON true"""
+      FROM source_rows e LEFT JOIN latest a ON a.occurrence_id=e.occurrence_id"""
 
 
 def term(c, workspace, kind, name):
@@ -117,18 +134,22 @@ class LibraryService:
         if filters.topic:
             qwhere += " AND :topic=ANY(v.topic_labels)"
         with self.db.authenticated(token) as (c, _):
-            row = c.execute(text(f"""WITH evidence AS ({evidence}),
-              source_counts AS (SELECT e.question_id,bool_and(e.is_demo) AS is_demo,
+            row = c.execute(text(f"""WITH evidence AS MATERIALIZED ({evidence}),
+              source_counts AS MATERIALIZED (SELECT e.question_id,bool_and(e.is_demo) AS is_demo,
                 count(*) AS source_count,count(*) FILTER (WHERE {where}) AS matched_source_count
                 FROM evidence e GROUP BY e.question_id),
-              visible AS (SELECT q.*,s.is_demo,s.source_count,s.matched_source_count
-                FROM ({QUESTION}{qwhere}) q JOIN source_counts s ON s.question_id=q.id
+              question_rows AS MATERIALIZED ({QUESTION}{qwhere}),
+              visible AS MATERIALIZED (SELECT q.*,s.is_demo,s.source_count,s.matched_source_count
+                FROM question_rows q JOIN source_counts s ON s.question_id=q.id
                 WHERE s.matched_source_count>0),
               paged AS (SELECT visible.*,COALESCE((SELECT s.is_favorite FROM app.user_question_states s
                 WHERE s.question_id=visible.id),false) AS is_favorite FROM visible
-                ORDER BY created_at DESC,id DESC LIMIT 20 OFFSET :offset)
+                ORDER BY created_at DESC,id DESC LIMIT 20 OFFSET :offset),
+              enriched AS (SELECT paged.*,COALESCE((SELECT jsonb_agg(to_jsonb(src)) FROM (
+                SELECT DISTINCT d.id,d.title FROM evidence e JOIN app.documents d ON d.id=e.document_id
+                WHERE e.question_id=paged.id ORDER BY d.id LIMIT 3) src),'[]') AS source_titles FROM paged)
               SELECT (SELECT count(*) FROM visible) AS total,
-                COALESCE((SELECT jsonb_agg(to_jsonb(paged) ORDER BY created_at DESC,id DESC) FROM paged),'[]') AS items"""),
+                COALESCE((SELECT jsonb_agg(to_jsonb(enriched) ORDER BY created_at DESC,id DESC) FROM enriched),'[]') AS items"""),
                 params).mappings().one()
             return {"items": row["items"], "total": row["total"], "page": filters.page,
                     "has_more": filters.page*20 < row["total"]}

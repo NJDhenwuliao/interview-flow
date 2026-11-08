@@ -111,7 +111,7 @@ class StructureTests(unittest.TestCase):
                         cwd=cwd, capture_output=True, text=True, timeout=60,
                     )
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertIn("0026_general_answers (head)", result.stdout)
+                    self.assertIn("0031_resume_asset_retention (head)", result.stdout)
 
     def test_migration_environment_resolves_database_config_before_connecting(self):
         # Exercise env.py itself; "heads" only reads revision files.

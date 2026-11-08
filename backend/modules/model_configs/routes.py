@@ -5,9 +5,10 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query, Request
 
-from backend.modules.model_configs.schemas import ModelInput, ModelUpdate
+from backend.modules.model_configs.schemas import DefaultSelection, ModelInput, ModelUpdate
 from backend.core.schemas import PaidConsent
 from backend.core.errors import ApiError
+from backend.modules.model_configs.defaults import select_default
 
 
 PROBE_MINUTE_LIMIT = 10
@@ -37,6 +38,11 @@ def chat_router(config):
     def update_model(config_id: UUID, payload: ModelUpdate, request: Request):
         write(request)
         return request.app.state.models.save(token(request), payload, config_id)
+
+    @router.post("/model-configs/{config_id}/default")
+    def default_model(config_id: UUID, payload: DefaultSelection, request: Request):
+        write(request)
+        return select_default(request.app.state.db, token(request), config_id, payload.row_version)
 
     @router.delete("/model-configs/{config_id}", status_code=204)
     def delete_model(config_id: UUID, request: Request, row_version: Annotated[int, Query(ge=1)]):

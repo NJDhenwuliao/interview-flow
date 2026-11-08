@@ -1,6 +1,6 @@
 # InterviewFlow 数据库运行说明
 
-> 2026-11-04：代码和本机业务5432库均为 `0026_general_answers`（93张app表）。隔离0026及6项SQL验证通过后，已备份完整解码、完成业务0025→0026及重复upgrade；93表原有列摘要一致，全部ENABLE/FORCE RLS、0未验证约束及窄权限核验通过。详见[第12轮交接](../docs/iteration-12-question-bank-training.md)及[本机运行配置](../docs/local-runtime-setup.md)。API/Worker尚未由本轮重启。
+> 2026-11-06：代码与本机5432库均为 `0031_resume_asset_retention`（96张app表）。8项隔离SQL验证后，业务0028→0030→0031和重复upgrade通过；备份完整解码，原93表原列摘要不变，96表ENABLE/FORCE RLS、0未验证约束，窄权限核验通过。见[第16轮交接](../docs/iteration-16-training-coaching-and-profile.md)。原API/Worker未重启，密码/主密钥不变。
 
 2026-11-04用户已持续授权每轮迭代完成相应迁移。0026现已部署，无需再次执行补迁移脚本。维护工具保留备份/连接/版本守卫；显式指定PID选项仅可断开同库同用户无打开事务的pgAdmin空闲连接。管理员密码只通过本机窗口交互使用、进程结束恢复环境；未改运行密码或模型主密钥，未调用模型。
 
@@ -43,6 +43,11 @@
 | `0024_study_stream_progress`（2026-10-29业务库已执行） | 学习助手部分回答及受限读写函数；不新增表 |
 | `0025_default_embedding_config`（2026-10-29业务库已执行） | 每个个人空间最多一个启用的默认Embedding配置；不新增表 |
 | `0026_general_answers`（2026-11-04业务库已执行） | 可选资料的general答案模式、答案依赖/发布守卫；新题库训练自动开始及预算，不新增表 |
+| `0027_study_context`（2026-11-05业务库已执行） | 服务端按段落提取划词语境、新任务study_v2提示词版本及领取元数据，不新增表 |
+| `0028_answer_learning_context`（2026-11-05业务库已执行） | 学习答案冻结必要面经背景、领取/发布及撤回依赖守卫，不新增表 |
+| `0029_training_coaching`（2026-11-06业务库已执行） | 十分制/综合分、具体不足及改进答案，保留历史量表 |
+| `0030_personal_profile`（2026-11-06业务库已执行） | 私有个人档案、简历任务/图片三表，经验快照与窄任务函数 |
+| `0031_resume_asset_retention`（2026-11-06业务库已执行） | 旧闲置上传清理识别简历图片引用，防止误删 |
 
 `agent_runtime` 仍为空私有Schema。LangGraph 1.2.12采用官方BaseCheckpointSaver契约的受限适配，业务表为app.interview_checkpoints与interview_checkpoint_writes，保存typed全snapshot和pending writes；没有伪造官方PostgresSaver内部表，也不向Worker授予Schema建表权。
 
@@ -108,7 +113,7 @@ try {
 
 ## 后续扩展与限制
 
-当前代码及用户5432库head均为 `0026_general_answers`（93张app表），0026已部署。后续业务变更先隔离验证、备份核验，再执行前向revision，禁止修改已部署迁移。0010—0012是历史4A增量；详细历史范围见顶部迁移表。
+当前代码及用户5432库head均为 `0031_resume_asset_retention`（96张app表），0031已部署。后续业务变更先隔离验证、备份核验，再执行前向revision，禁止修改已部署迁移。0010—0012是历史4A增量；详细历史范围见顶部迁移表。
 
 技术参考资料更新保留旧引用版本；移除时通过依赖RLS阻止派生答案读取。答案任务事实在PostgreSQL，Redis仅短期唤醒。详细设计见 `../docs/iteration-4a-answers.md` 及 `../SQL_Desgin.md` 24.10节。
 

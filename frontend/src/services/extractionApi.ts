@@ -40,6 +40,7 @@ export const jobLabels: Record<Job['status'], string> = {
   withdrawn: '已撤回发布',
 }
 export const extractionApi = {
+  setDefault: (model: ModelConfig) => request<{ id: string; row_version: number; is_default: boolean }>(`/model-configs/${model.id}/default`, { method: 'POST', body: { row_version: model.row_version } }),
   models: async () => (await request<ModelConfig[]>('/model-configs')).filter(m => !m.purpose || m.purpose === 'chat'),
   answerModels: async () => (await request<ModelConfig[]>('/model-configs')).filter(m => m.purpose === 'answer'),
   visionModels: async () => (await request<ModelConfig[]>('/model-configs')).filter(m => m.purpose === 'vision'),

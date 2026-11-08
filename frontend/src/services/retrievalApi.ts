@@ -25,6 +25,7 @@ export interface PreviewRequest {
   embedding_config_id?: string; config_version?: number; consent?: boolean; allow_keyword_fallback?: boolean
 }
 export const retrievalApi = {
+  setDefault: (config: EmbeddingConfig) => request<{ id: string; row_version: number; is_default: boolean }>(`/embedding-configs/${config.id}/default`, { method: 'POST', body: { row_version: config.row_version } }),
   configs: () => request<EmbeddingConfig[]>('/embedding-configs'),
   saveConfig: (body: { name: string; provider: string; base_url: string; model: string; dimensions: number;
     request_dimensions: boolean; api_key?: string; row_version?: number; enabled?: boolean }, id?: string) =>

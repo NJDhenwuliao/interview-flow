@@ -41,8 +41,28 @@ beforeEach(() => {
   vi.mocked(interviewApi.plan).mockResolvedValue({ items: [], plan_hash: null, origin: '' })
   vi.mocked(interviewApi.draft).mockResolvedValue({ body: '', row_version: 0 })
 })
-afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.clearAllMocks() })
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.clearAllMocks(); vi.unstubAllGlobals() })
 describe('live interviews', () => {
+  it('offers editable voice transcription without automatically submitting an answer', async () => {
+    let recognition: { onstart?: () => void; onresult?: (event: unknown) => void; onend?: () => void; start: () => void; stop: () => void; abort: () => void }
+    class Speech {
+      onstart?: () => void; onresult?: (event: unknown) => void; onend?: () => void
+      start = vi.fn(() => this.onstart?.()); stop = vi.fn(() => this.onend?.()); abort = vi.fn()
+      constructor() { recognition = this }
+    }
+    vi.stubGlobal('SpeechRecognition', Speech); vi.stubGlobal('isSecureContext', true)
+    const w = await render(LiveInterviewSession, '/interviews/session')
+    const voice = w.findAll('button').find(b => b.text().includes('开始语音输入'))!
+    await voice.trigger('click')
+    recognition!.onresult?.({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript: '事务需要考虑隔离级别。' } }] })
+    await flushPromises()
+    expect(w.find('textarea').element.value).toBe('事务需要考虑隔离级别。')
+    expect(w.findAll('button').some(b => b.text() === '请先结束语音输入' && b.attributes('disabled') !== undefined)).toBe(true)
+    expect(interviewApi.answer).not.toHaveBeenCalled()
+    await voice.trigger('click')
+    expect(w.findAll('button').some(b => b.text().includes('正式提交'))).toBe(true)
+    w.unmount(); vi.unstubAllGlobals()
+  })
   it('submits years and months in canonical months for both experience fields', async () => {
     const w = await render(LiveInterviewSetup, '/interviews/new')
     await w.find('input[maxlength="500"]').setValue('后端开发')
@@ -101,8 +121,9 @@ describe('live interviews', () => {
     vi.mocked(interviewApi.preview).mockResolvedValue({ scope_hash: '0'.repeat(64), candidate_count: 7, reference_count: 0, missing_indexes: 0, topics: ['RAG'] })
     await button.trigger('click'); await flushPromises()
     expect(w.text()).toContain('7 道有效候选题')
-    const input = w.find('input[maxlength="60"]')
-    await input.setValue('其他标签')
+    expect(w.text()).not.toContain('知识点（完整标签）')
+    const input = w.find('input[maxlength="500"]')
+    await input.setValue('新的训练名称')
     expect(w.text()).not.toContain('7 道有效候选题')
     expect(interviewApi.action).not.toHaveBeenCalled()
     w.unmount()

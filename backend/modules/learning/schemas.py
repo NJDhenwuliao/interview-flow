@@ -15,6 +15,11 @@ class LearningQuestionFilter(LibraryFilter):
     tab: Literal["favorites", "all"] = "favorites"
 
 
+class LearningSelectionFilter(LibraryFilter):
+    tab: Literal['reviews','favorites'] = 'reviews'
+    view: Literal['due','today','future','paused','blocked'] = 'due'
+
+
 class LearningNoteFilter(LibraryFilter):
     question_id: UUID | None = None
 

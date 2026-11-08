@@ -1,7 +1,9 @@
+import json
 from sqlalchemy import text
+from uuid import uuid5
 
 from backend.modules.answers.schemas import PROMPT_VERSION, GeneralAnswerCreate
-from backend.modules.library.service import get_question
+from backend.modules.library.service import get_question, EVIDENCE
 from backend.core.errors import ApiError
 from backend.modules.references.service import digest
 from backend.modules.retrieval.service import preview
@@ -16,6 +18,26 @@ JOB_FIELDS = """id,question_id,status,row_version,created_at,updated_at,error_co
 class AnswerJobService:
     def __init__(self, db, notifier=None):
         self.db, self.notifier = db, notifier
+
+    def create_batch(self, token, payload, key):
+        """Each task commits independently; replay keeps exactly the same identity.
+
+        No in-request model calls. Failed/unknown submissions are never retried
+        automatically, and the whole batch retains the daily account budget.
+        """
+        result = []
+        for item in payload.items:
+            request_key = uuid5(key, str(item.question_id))
+            try:
+                job = self.create(token, item.question_id,
+                                  GeneralAnswerCreate(question_version_id=item.question_version_id, consent=True), request_key)
+                result.append({"question_id": item.question_id, "job_id": job["id"], "status": "queued"})
+            except ApiError as exc:
+                if exc.status == 401:
+                    raise
+                result.append({"question_id": item.question_id, "status": "rejected", "error_code": exc.code,
+                               "message": exc.message})
+        return {"items": result}
 
     def create(self, token, qid, payload, key):
         hashed = digest([qid, payload.model_dump(mode="json")])
@@ -61,17 +83,26 @@ class AnswerJobService:
               AND status IN ('queued','running')"""), {"q": qid}):
                 raise ApiError(409, "ANSWER_JOB_EXISTS", "该题已有生成任务，请查看已有任务")
             budget = c.scalar(text("SELECT app.answer_budget()"))
-            if budget["daily"] >= 30 or budget["active"] >= 5:
-                raise ApiError(429, "ANSWER_BUDGET_LIMIT", "最多5个活动答案任务、24小时30次提交，失败和取消也计入")
+            if budget["daily"] >= 30 or budget["active"] >= 20:
+                raise ApiError(429, "ANSWER_BUDGET_LIMIT", "最多20个活动答案任务、24小时30次提交，失败和取消也计入")
+            # Freeze a small source context, never the author's personal background
+            # or complete interview transcript. Exact versions are checked at claim/publish.
+            context = [dict(row) for row in c.execute(text("""SELECT occurrence_id,document_id,document_version_id,
+              case_version_id,profile_version_id,COALESCE(classification_version,0) AS classification_version,
+              left(source_title,160) AS source_title,left(company_raw,160) AS company_raw,
+              left(role_raw,160) AS role_raw,left(company,160) AS company,left(role,160) AS role,
+              employment,recruitment,question_origin,experience_rule,experience_min_months,experience_max_months
+              FROM (""" + EVIDENCE + """) e WHERE question_id=:q ORDER BY occurrence_id LIMIT 3"""),
+              {"q": qid}).mappings()]
             jid = c.scalar(text("""INSERT INTO app.answer_generation_jobs
               (workspace_id,owner_user_id,question_id,question_version_id,model_config_id,config_version,
-               provider,model,client_request_id,payload_hash,preview_hash,prompt_version,retrieval_version,retrieval_preview_id,answer_mode)
-              VALUES(:w,:u,:q,:v,:config,:cv,:provider,:model,:key,:hash,:preview,:prompt,:retrieval,:pid,:mode) RETURNING id"""),
+               provider,model,client_request_id,payload_hash,preview_hash,prompt_version,retrieval_version,retrieval_preview_id,answer_mode,interview_context)
+              VALUES(:w,:u,:q,:v,:config,:cv,:provider,:model,:key,:hash,:preview,:prompt,:retrieval,:pid,:mode,CAST(:context AS jsonb)) RETURNING id"""),
               {"w": who["workspace_id"], "u": who["user_id"], "q": qid, "v": inputs["question_version_id"],
                "config": config["id"], "cv": config["row_version"], "provider": config["provider"], "model": config["model"],
-               "key": key, "hash": hashed, "preview": inputs["preview_hash"], "prompt": "answer_general_v1" if general else PROMPT_VERSION,
+               "key": key, "hash": hashed, "preview": inputs["preview_hash"], "prompt": "answer_general_v4" if general else PROMPT_VERSION,
                "retrieval": inputs["retrieval_version"], "pid": payload.preview_id if fixed else None,
-               "mode": "general" if general else "grounded"})
+               "mode": "general" if general else "grounded", "context": json.dumps(context, ensure_ascii=False, default=str)})
             for source in inputs["sources"]:
                 c.execute(text("""INSERT INTO app.answer_job_sources(workspace_id,job_id,document_id,document_version_id)
                   VALUES(:w,:j,:document_id,:document_version_id)"""), {**source, "w": who["workspace_id"], "j": jid})
@@ -90,6 +121,12 @@ class AnswerJobService:
               WHERE question_id=:q ORDER BY created_at DESC,id DESC LIMIT 21 OFFSET :offset"""),
               {"q": qid, "offset": (page-1)*20}).mappings().all()
             return {"items": [dict(r) for r in rows[:20]], "has_more": len(rows)>20, "page": page}
+
+    def batch_status(self, token, ids):
+        with self.db.authenticated(token) as (c, _):
+            rows = c.execute(text('SELECT '+JOB_FIELDS+' FROM app.answer_generation_jobs WHERE id=ANY(:ids)'),
+                             {'ids':ids}).mappings().all()
+            return {'items':[dict(row) for row in rows]}
 
     def detail(self, token, jid):
         with self.db.authenticated(token) as (c, _):

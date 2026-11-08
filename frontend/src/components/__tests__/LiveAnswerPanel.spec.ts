@@ -42,10 +42,21 @@ async function render(withAnswer = true) {
 afterEach(() => { vi.clearAllMocks(); vi.useRealTimers(); vi.unstubAllGlobals() })
 
 describe('versioned reference answers', () => {
+  it('shows adoption immediately without waiting for another list refresh', async () => {
+    const wrapper=await render()
+    await wrapper.findAll('button').find(b=>b.text()==='展开答案')!.trigger('click');await flushPromises()
+    vi.mocked(answerApi.action).mockResolvedValue({status:'approved',answer:{...sample(),is_current:true,review_state:'approved'}})
+    const listCalls=vi.mocked(answerApi.answers).mock.calls.length
+    await wrapper.findAll('button').find(b=>b.text()==='设为当前学习答案')!.trigger('click');await flushPromises()
+    expect(wrapper.text()).toContain('✓ 已设为当前学习答案')
+    expect(wrapper.findAll('button').find(b=>b.text()==='当前学习答案')!.attributes('disabled')).toBeDefined()
+    expect(vi.mocked(answerApi.answers).mock.calls.length).toBe(listCalls)
+    wrapper.unmount()
+  })
   it('opens Ask AI from a reference answer section with its source identity', async () => {
     const wrapper = await render()
     await wrapper.findAll('button').find(b => b.text() === '展开答案')!.trigger('click'); await flushPromises()
-    expect(wrapper.find('.study-text').text()).toContain('事务原理')
+    expect(wrapper.find('.answer-markdown').text()).toContain('事务原理')
     await wrapper.find('.section-ask').trigger('click')
     expect(wrapper.emitted('ask')?.[0]?.[0]).toMatchObject({ anchor: {
       question_id: 'q', question_version_id: 'qv', answer_version_id: 'a', answer_section_id: 's', anchor_kind: 'answer_section_whole',

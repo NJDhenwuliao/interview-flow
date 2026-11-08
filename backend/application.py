@@ -42,6 +42,8 @@ from backend.modules.learning.service import LearningService
 from backend.modules.learning.routes import learning_router
 from backend.modules.study.routes import study_router
 from backend.modules.study.service import StudyService
+from backend.modules.profile.service import ProfileService
+from backend.modules.profile.routes import profile_router
 
 from backend.core.exception_handlers import register_exception_handlers
 from backend.core.health import health_router
@@ -90,6 +92,7 @@ def create_app(settings: Settings | None = None, *, database=None, limiter=None)
             application.state.interviews = InterviewService(db, interview_signal)
             application.state.learning = LearningService(db)
             application.state.study = StudyService(db, study_signal)
+            application.state.profile = ProfileService(db, answer_signal)
             yield
         finally:
             await to_thread.run_sync(db.close)
@@ -113,6 +116,7 @@ def create_app(settings: Settings | None = None, *, database=None, limiter=None)
     application.include_router(interview_router(config))
     application.include_router(learning_router(config))
     application.include_router(study_router(config))
+    application.include_router(profile_router(config))
     application.add_middleware(RequestGuard, settings=config)
     application.add_middleware(TrustedHostMiddleware, allowed_hosts=list(config.allowed_hosts))
 

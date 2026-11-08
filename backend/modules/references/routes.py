@@ -2,7 +2,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Header, Query, Request
+from fastapi import APIRouter, Header, Query, Request, UploadFile
 
 from backend.modules.references.schemas import ReferenceInput, ReferenceUpdate
 
@@ -28,6 +28,15 @@ def reference_router(config):
     def create_reference(payload: ReferenceInput, request: Request, idempotency_key: Key):
         write(request)
         return request.app.state.references.save(token(request), payload, idempotency_key)
+
+    @router.post("/references/import-word")
+    def import_word(request: Request, file: UploadFile):
+        from backend.modules.references.word_import import extract_word, MAX_WORD_BYTES
+        write(request)
+        try:
+            return extract_word(file.file.read(MAX_WORD_BYTES + 1), file.filename or "")
+        finally:
+            file.file.close()
 
     @router.get("/references/{rid}")
     def reference(rid: UUID, request: Request):

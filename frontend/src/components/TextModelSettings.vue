@@ -4,6 +4,7 @@ import { extractionApi, type ModelConfig } from '@/services/extractionApi'
 import { useModelProbe } from '@/composables/useModelProbe'
 import AppDialog from '@/components/AppDialog.vue'
 import ModelProbeResult from './ModelProbeResult.vue'
+import { syncDefaultDraft } from '@/composables/syncDefaultDraft'
 const { probe: probeModel, remaining: probeCooldown, result: probeResult } = useModelProbe()
 const props = defineProps<{ purpose: 'chat' | 'answer' }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -21,7 +22,18 @@ const dirty = computed(() => JSON.stringify(form) !== snapshot.value)
 defineExpose({ busy, dirty })
 let alive = true
 const message = (e: unknown) => e instanceof Error ? e.message : '操作失败，请重试'
-async function load() { const result = await (props.purpose === 'answer' ? extractionApi.answerModels() : extractionApi.models()); if (alive) models.value = result }
+async function load() {
+  const result = await (props.purpose === 'answer' ? extractionApi.answerModels() : extractionApi.models())
+  if (alive) { models.value = result; syncDefaultDraft(editing, form, snapshot, result) }
+}
+function makeDefault(model: ModelConfig) {
+  void run(async () => {
+    await extractionApi.setDefault(model)
+    if (!alive) return
+    emit('changed'); notice.value = `已将“${model.name}”设为默认模型。`
+    await load()
+  })
+}
 function reset() { editing.value = null; Object.assign(form, { name: '', base_url: 'https://api.deepseek.com',
   model: 'deepseek-chat', api_key: '', is_default: props.purpose === 'answer', enabled: true }); snapshot.value = JSON.stringify(form) }
 function edit(model: ModelConfig) {
@@ -94,10 +106,11 @@ onBeforeUnmount(() => { alive = false; form.api_key = ''; models.value = [] })
         </form>
       </section>
       <section aria-label="已保存的模型">
+        <button class="button secondary" :disabled="busy" @click="run(load)">刷新配置</button>
         <div v-for="model in models" :key="model.id" class="model-panel">
           <h3>{{ model.name }} <span v-if="model.is_default" class="tag green">默认</span><span v-if="!model.enabled" class="tag">停用</span></h3>
           <p class="muted">{{ model.model }} · {{ model.base_url }} · {{ model.key_hint }}</p>
-          <div class="form-actions"><button class="button secondary" :disabled="busy" @click="edit(model)">编辑</button><button class="button secondary" :disabled="busy || !model.enabled || probeCooldown > 0" @click="probe(model)">{{ probeCooldown ? `等待 ${probeCooldown} 秒后测试` : '测试连接（可能计费）' }}</button><button class="button danger" :disabled="busy" @click="remove(model)">删除</button></div>
+          <div class="form-actions"><button class="button secondary" :disabled="busy || !model.enabled || model.is_default" @click="makeDefault(model)">{{ model.is_default ? '当前默认' : '设为默认' }}</button><button class="button secondary" :disabled="busy" @click="edit(model)">编辑</button><button class="button secondary" :disabled="busy || !model.enabled || probeCooldown > 0" @click="probe(model)">{{ probeCooldown ? `等待 ${probeCooldown} 秒后测试` : '测试连接（可能计费）' }}</button><button class="button danger" :disabled="busy" @click="remove(model)">删除</button></div>
         </div>
         <div v-if="!models.length" class="empty-state"><h3>尚未添加模型</h3><p>{{ purpose === 'answer' ? '添加一个默认模型，回到题目即可生成答案。' : '先配置密钥，再到面经资料中发起结构化抽取。' }}</p><button class="button secondary" :disabled="busy" @click="run(load)">重新加载</button></div>
       </section>

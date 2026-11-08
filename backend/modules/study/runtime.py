@@ -145,7 +145,7 @@ def process_one(engine, gateway):
     if not request:
         return True
     result, usage, error = None, {}, None
-    streamed = {"content": "", "summary": "", "sent": "", "last": 0.0}
+    streamed = {"content": "", "summary": "", "sent": "", "last": 0.0, "summary_rejected": False}
 
     def publish_progress():
         now = time.monotonic()
@@ -175,11 +175,19 @@ def process_one(engine, gateway):
         publish_progress()
 
     def publish_summary(delta):
+        if streamed["summary_rejected"]:
+            return
         streamed["summary"] = (streamed["summary"] + delta)[:1500]
+        # Some compatible providers incorrectly duplicate structured final output
+        # into reasoning_summary. Never render that payload as thinking.
+        if streamed["summary"].lstrip().startswith(('{', '[', '```')):
+            streamed["summary"] = ''
+            streamed["summary_rejected"] = True
         publish_progress()
 
     try:
-        prompt = PROMPTS_ROOT.joinpath("study_v1.txt").read_text(encoding="utf-8")
+        prompt_name = "study_v2.txt" if request.get("prompt_version") == "study_v2" else "study_v1.txt"
+        prompt = PROMPTS_ROOT.joinpath(prompt_name).read_text(encoding="utf-8")
         content, usage = gateway.call(request, [
             {"role": "system", "content": prompt + "\nJSON Schema:\n" + json.dumps(StudyResult.model_json_schema(), ensure_ascii=False)},
             {"role": "user", "content": json.dumps(request["context"], ensure_ascii=False)},

@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import AppDialog from '@/components/AppDialog.vue'
 import { retrievalApi, type EmbeddingConfig } from '@/services/retrievalApi'
+import { syncDefaultDraft } from '@/composables/syncDefaultDraft'
 const props = defineProps<{ embedded?: boolean }>()
 const emit = defineEmits<{ changed: [] }>()
 
@@ -31,10 +32,19 @@ async function load() {
   const result = await retrievalApi.configs()
   if (!alive) return
   configs.value = result
-  if (!editing.value) {
+  syncDefaultDraft(editing, form, snapshot, result)
+  if (!editing.value && !dirty.value) {
     form.is_default = !result.some(c => c.is_default)
     snapshot.value = JSON.stringify(form)
   }
+}
+function makeDefault(config: EmbeddingConfig) {
+  void run(async () => {
+    await retrievalApi.setDefault(config)
+    if (!alive) return
+    emit('changed'); notice.value = `已将“${config.name}”设为默认 Embedding 模型。`
+    await load()
+  })
 }
 async function run(fn: () => Promise<void>) {
   if (busy.value) return
@@ -106,7 +116,7 @@ onMounted(() => { void run(load) })
       <div>
         <article v-for="config in configs" :key="config.id"><h3>{{ config.name }} <span v-if="config.is_default" class="tag green">默认</span><span v-if="!config.enabled" class="tag">停用</span></h3>
           <p class="muted">{{ config.model }} · {{ config.dimensions }} 维 · {{ config.base_url }} · {{ config.key_hint }}</p>
-          <div class="actions"><button class="button secondary" :disabled="busy" @click="edit(config)">编辑</button><button class="button danger" :disabled="busy" @click="remove(config)">删除</button></div>
+          <div class="actions"><button class="button secondary" :disabled="busy || !config.enabled || config.is_default" @click="makeDefault(config)">{{ config.is_default ? '当前默认' : '设为默认' }}</button><button class="button secondary" :disabled="busy" @click="edit(config)">编辑</button><button class="button danger" :disabled="busy" @click="remove(config)">删除</button></div>
         </article>
         <p v-if="!configs.length" class="muted">尚未配置；仍可使用无需 Embedding 服务的关键词检索。</p>
         <button class="button secondary" :disabled="busy" @click="run(load)">刷新 Embedding 配置</button>

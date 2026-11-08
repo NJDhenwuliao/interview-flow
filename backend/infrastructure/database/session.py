@@ -6,7 +6,7 @@ from backend.core.config import Settings
 from backend.core.errors import ApiError
 from backend.core.security import token_hash, valid_token
 
-HEAD = "0026_general_answers"
+HEAD = "0031_resume_asset_retention"
 
 
 class Database:
@@ -44,6 +44,9 @@ class Database:
         with self.engine.begin() as connection:
             connection.execute(text("SELECT set_config('app.session_hash','',true)"))
             connection.execute(text("SET LOCAL statement_timeout='10s'"))
+            # These short RLS-heavy queries can otherwise spend longer compiling
+            # nested policy plans than executing them. Scope to this transaction.
+            connection.execute(text("SET LOCAL jit=off"))
             yield connection
 
     @contextmanager

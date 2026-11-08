@@ -22,11 +22,18 @@ export interface Assessment {
   id: string; dimension: string; state: string; score: number | null; rationale: string; uncertainty: string
   answer_evidence?: { kind: string; char_start: number | null; char_end: number | null; quote: string }[]
   references?: { label: string; body: string; document_version_id: string }[]
+  score_scale?: 4 | 10; basis?: 'legacy' | 'model_knowledge' | 'reference' | 'answer_text'
+}
+export interface TrainingEvaluation {
+  id: string; limitations: string; assessments: Assessment[]; rubric_version?: string; score_scale?: 4 | 10
+  overall_score?: number | null; overall_rationale?: string
+  shortcomings?: { issue: string; why: string; improvement: string }[]
+  improved_answer?: string
 }
 export interface InterviewItem {
   id: string; sequence_no: number; kind: string; status: string; prompt_text: string; available: boolean
   body?: string | null; question_id?: string | null; answer_version_id?: string; submission_key?: string
-  evaluations?: { id: string; limitations: string; assessments: Assessment[] }[]
+  evaluations?: TrainingEvaluation[]
 }
 export interface InterviewSession {
   id: string; status: InterviewStatus; mode: 'training' | 'simulation'; row_version: number
@@ -34,6 +41,7 @@ export interface InterviewSession {
   question_limit: number; followup_limit: number; call_count: number; maximum_chat_calls?: number; retry_count: number
   plan_hash: string | null; plan_origin: string | null; report_status: string; error_code: string | null
   blocked_stage: string | null; model_available?: boolean; model_config_id: string; config_version: number; created_at: string
+  rubric_version?: string; policy_version?: string
 }
 export interface ScopePreview { scope_hash: string; candidate_count: number; reference_count: number; missing_indexes: number; topics: string[] }
 export interface Plan { items: { ordinal: number; depth: string; state: string; title?: string; reason?: string; topic_labels?: string[] }[]; plan_hash: string | null; origin: string }

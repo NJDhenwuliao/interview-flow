@@ -115,6 +115,24 @@ class LearningService:
         with self.db.authenticated(token) as (c, _):
             return state(c, qid)
 
+    def selection(self, token, filters, tab, view):
+        cte, params = scope(filters)
+        with self.db.authenticated(token) as (c, who):
+            if tab == 'favorites':
+                source = "JOIN app.user_question_states s ON s.question_id=v.id WHERE s.is_favorite"
+            else:
+                conditions = {
+                    'due': "t.status='pending' AND t.due_at<=now() AND t.question_version_id=v.question_version_id",
+                    'today': "t.status='pending' AND t.due_at>now() AND t.due_at<((now() AT TIME ZONE :tz)::date+1)::timestamp AT TIME ZONE :tz AND t.question_version_id=v.question_version_id",
+                    'future': "t.status='pending' AND t.due_at>now() AND t.question_version_id=v.question_version_id",
+                    'paused': "t.status='paused'",
+                    'blocked': "t.status IN ('pending','paused') AND t.question_version_id<>v.question_version_id",
+                }
+                params['tz'] = c.scalar(text('SELECT timezone FROM app.app_users WHERE id=:id'), {'id':who['user_id']})
+                source = "JOIN app.review_tasks t ON t.question_id=v.id WHERE " + conditions[view]
+            ids = list(c.scalars(text(cte+f" SELECT DISTINCT v.id FROM visible v {source} ORDER BY v.id LIMIT 201"), params))
+            return {'ids': ids[:200], 'has_more':len(ids)>200}
+
     def write(self, token, operation, resource, payload, key):
         with self.db.authenticated(token) as (c, _):
             receipt = command(c, operation, resource, payload, key)

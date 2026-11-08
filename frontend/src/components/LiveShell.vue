@@ -7,6 +7,7 @@ import { liveApi } from '@/services/liveApi'
 import { sessionTabId } from '@/services/sessionEvents'
 import AccountMenu from './AccountMenu.vue'
 import ModelSettingsDialog from './ModelSettingsDialog.vue'
+import PersonalProfileDialog from './PersonalProfileDialog.vue'
 import { useModelSettingsStore } from '@/stores/modelSettings'
 import { provideModelSettings } from '@/composables/useModelSettings'
 const auth = useAuthStore()
@@ -15,10 +16,12 @@ provideModelSettings(modelSettings)
 const route = useRoute()
 const router = useRouter()
 const menu = ref(false)
+const profileVisible = ref(false)
 const loggingOut = ref(false)
 const error = ref('')
 watch(() => auth.user?.id, () => {
   modelSettings.hide()
+  profileVisible.value = false
   menu.value = false
   error.value = ''
 }, { flush: 'sync' })
@@ -89,12 +92,13 @@ onBeforeUnmount(() => {
         <div class="breadcrumbs"><button class="icon-button mobile-menu" aria-label="打开导航" @click="menu = true"><AppIcon name="Menu" /></button><span>个人空间</span><AppIcon name="ChevronRight" :size="14" /><strong>{{ route.meta.title }}</strong><span class="tag green">已连接后端</span></div>
         <div class="header-actions">
           <RouterLink to="/materials?import=1" class="button primary compact"><AppIcon name="Plus" :size="16" />录入面经</RouterLink>
-          <AccountMenu :key="auth.user.id" :display-name="auth.user.display_name" detail="个人空间 · 仅自己可见" can-logout :logging-out="loggingOut" @settings="modelSettings.show" @logout="logout" />
+          <AccountMenu :key="auth.user.id" :display-name="auth.user.display_name" detail="个人空间 · 仅自己可见" can-logout can-profile :logging-out="loggingOut" @settings="modelSettings.show" @profile="profileVisible=true" @logout="logout" />
         </div>
       </header>
       <main id="main-content"><p v-if="error" class="logout-error error-text" role="alert">{{ error }}</p><RouterView :key="auth.user.id + ':' + route.path" /></main>
     </div>
     <ModelSettingsDialog v-if="modelSettings.visible" :key="auth.user.id" />
+    <PersonalProfileDialog v-if="profileVisible" :key="auth.user.id" @close="profileVisible=false" />
   </div>
 </template>
 <style scoped>

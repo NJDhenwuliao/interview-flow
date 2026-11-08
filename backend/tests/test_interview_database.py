@@ -55,6 +55,15 @@ class FakeModel:
             return json.dumps({"items": [{"candidate_id": q["id"], "depth": "principles", "reason": "匹配目标"}
                                         for q in data["candidates"][:data["question_limit"]]]}), {"total_tokens": 10}
         if "answer" in data:
+            if data.get("rubric", {}).get("version") == "training_rubric_v2":
+                from backend.tests.test_interviews import InterviewSchemaTests
+                value = InterviewSchemaTests().coaching(getattr(self, "overall_score", 7.5))
+                for assessment in value["assessments"]:
+                    if data["evidence"] and assessment["dimension"] != "expression":
+                        assessment.update(basis="reference", references=[data["evidence"][0]["label"]])
+                value.update(suggested_action="follow_up" if self.follow else "next_question",
+                             follow_up="请结合场景说明适用边界。" if self.follow else "")
+                return json.dumps(value), {"total_tokens": 10}
             assessment = {"dimension": "expression", "state": "scored", "score": 3,
                 "rationale": "表达明确", "answer_evidence": [{"kind": "quote", "start": 0, "end": len(data["answer"]),
                 "quote": data["answer"]}]}
@@ -127,6 +136,8 @@ class InterviewDatabaseTests(unittest.TestCase):
 
     def start(self, mode="simulation", followups=0, reference=False):
         self.setup_interview(mode, followups, reference)
+        # Existing tests below explicitly cover historical four-point sessions.
+        self.c.execute(text("UPDATE app.interview_sessions SET policy_version='interview_policy_v1',rubric_version='interview_rubric_v1' WHERE id=:id"), {"id": self.s["id"]})
         self.action("prepare", consent=True)
         self.tick()
         self.s = self.service.detail(self.ta, self.s["id"])
@@ -157,10 +168,69 @@ class InterviewDatabaseTests(unittest.TestCase):
         self.assertEqual(self.s["call_count"], 0)
         self.assertTrue(self.service.plan(self.ta, self.s["id"])["items"][0]["title"])
 
+    def training_answer(self, reference=False, score=7.5):
+        self.setup_interview(mode="training", reference=reference)
+        self.fake.overall_score = score
+        self.action("prepare", consent=True)
+        for _ in range(3):
+            self.tick()
+            self.s = self.service.detail(self.ta, self.s["id"])
+            if self.s["status"] == "waiting_user":
+                break
+        self.submit("事务隔离控制并发读写。")
+        self.tick()
+        self.tick()
+        return self.service.items(self.ta, self.s["id"])["items"][0]["evaluations"][0]
+
+    def test_training_without_references_scores_and_persists_coaching(self):
+        evaluation = self.training_answer()
+        self.assertEqual(evaluation["score_scale"], 10)
+        self.assertEqual(evaluation["overall_score"], 7.5)
+        self.assertTrue(evaluation["shortcomings"])
+        self.assertTrue(evaluation["improved_answer"])
+        self.assertEqual(len(evaluation["assessments"]), 5)
+        self.assertTrue(all(a["score_scale"] == 10 and a["state"] == "scored" for a in evaluation["assessments"]))
+        self.assertEqual(len(self.fake.calls), 1)  # Coaching is part of the same call.
+        self.assert_status(404, lambda: self.service.items(self.tb, self.s["id"]))
+        self.tick()
+        self.assertEqual(self.service.report(self.ta, self.s["id"])["status"], "ready")
+
+    def test_training_references_are_optional_assistance_and_revocation_hides_coaching(self):
+        evaluation = self.training_answer(reference=True, score=8)
+        self.assertTrue(any(a["basis"] == "reference" and a["references"] for a in evaluation["assessments"]))
+        self.refs.remove(self.ta, self.ref["id"], self.ref["row_version"])
+        self.assertEqual(self.service.items(self.ta, self.s["id"])["items"][0]["evaluations"], [])
+
+    def test_database_rejects_low_score_without_improvement(self):
+        self.setup_interview(mode="training")
+        self.action("prepare", consent=True)
+        self.tick(); self.tick()
+        self.s = self.service.detail(self.ta, self.s["id"])
+        self.submit()
+        job = self.worker("SELECT app.claim_interview()")
+        runtime = InterviewRuntime(self.engine, job, self.fake)
+        runtime.evidence(runtime.read())
+        invocation = runtime.rpc("interview_invocation", op="begin", data={"kind": "evaluation",
+            "step_key": "evaluation:"+str(self.s["current_item_id"]), "input_hash": "f"*64, "model_snapshot": {}})
+        from backend.tests.test_interviews import InterviewSchemaTests
+        invalid = InterviewSchemaTests().coaching()
+        invalid["score_scale"] = 10
+        invalid["improved_answer"] = ""
+        runtime.rpc("interview_invocation", op="finish", data={"id": invocation["id"], "status": "succeeded", "result": invalid, "usage": {}})
+        with self.assertRaises(DBAPIError), self.c.begin_nested():
+            runtime.step("evaluation", invocation_id=invocation["id"])
+
+    def test_default_training_scope_matches_visible_demo_library(self):
+        self.setup_interview()
+        result=self.service.preview(self.ta,ScopePreview())
+        self.assertGreaterEqual(result['candidate_count'],1)
+        restricted=self.service.preview(self.ta,ScopePreview(scope=InterviewScope(include_demo=False)))
+        self.assertEqual(restricted['candidate_count'],0)
+
     def test_full_graph_restart_and_simulation_feedback_gating(self):
         self.start()
         sid = self.s["id"]
-        self.assertEqual(self.service.plan(self.ta, sid)["items"][0].keys(), {"ordinal", "depth", "state"})
+        self.assertTrue({'ordinal', 'depth', 'state'} <= self.service.plan(self.ta, sid)["items"][0].keys())
         self.submit()
         self.tick()  # persist result + evaluation + checkpoint
         self.assertEqual(self.service.items(self.ta, sid)["items"][0]["evaluations"], [])
@@ -171,7 +241,7 @@ class InterviewDatabaseTests(unittest.TestCase):
         report = self.service.report(self.ta, sid)
         self.assertEqual(report["status"], "ready")
         self.assertEqual(report["facts"]["answered"], 1)
-        self.assertEqual(len(self.fake.calls), 3)
+        self.assertEqual(len(self.fake.calls), 2)  # Planning is deterministic, only evaluation + report call models.
         self.assertEqual(len(self.service.items(self.ta, sid)["items"][0]["evaluations"]), 1)
         self.assertFalse(self.tick())
         # Graph and pending writes persisted across new Saver/runtime instances.

@@ -20,7 +20,7 @@ class ReferenceInput(InputModel):
     source_note: str = Field(default="", max_length=500)
     technology: str = Field(default="", max_length=100)
     tech_version: str = Field(default="", max_length=100)
-    license_note: str = Field(min_length=1, max_length=500)
+    license_note: str = Field(default="用户确认有权录入和使用", min_length=1, max_length=500)
     authorization_ack: Literal[True]
     is_demo: bool = False
 

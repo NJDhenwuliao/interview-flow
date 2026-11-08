@@ -13,9 +13,18 @@ const historical = ref<ReferenceVersion | null>(null)
 const editing = ref(false), busy = ref(false), error = ref(''), notice = ref(''), ack = ref(false)
 const empty = (): ReferenceInput => ({
   title: '', raw_text: '', content_format: 'markdown', source_url: '', source_note: '',
-  technology: '', tech_version: '', license_note: '', authorization_ack: true, is_demo: false,
+  technology: '', tech_version: '', license_note: '用户确认有权录入和使用', authorization_ack: true, is_demo: false,
 })
 const form = ref(empty())
+const fileInput = ref<HTMLInputElement | null>(null)
+const importKind = ref<'word' | 'text'>('word')
+function chooseFile(kind: 'word' | 'text') {
+  importKind.value = kind
+  const input = fileInput.value
+  if (!input || busy.value) return
+  input.accept = kind === 'word' ? '.docx' : '.md,.txt'
+  input.click()
+}
 const route = useRoute()
 let active = true
 let retry: { signature: string; key: string } | null = null
@@ -70,6 +79,16 @@ async function importFile(event: Event) {
   // Serialize the read with save/navigation/edit actions. A late file read must
   // never overwrite a different draft or text entered while reading.
   await run(async () => {
+    if (/\.docx$/i.test(file.name)) {
+      if (file.size > 5 * 1024 * 1024) throw new Error('Word 文件最多 5 MiB')
+      const result = await answerApi.importWord(file)
+      if (active) {
+        form.value.raw_text = result.raw_text; form.value.content_format = result.content_format
+        if (!form.value.title) form.value.title = Array.from(file.name.replace(/\.docx$/i, '')).slice(0, 160).join('')
+        notice.value = result.notice
+      }
+      return
+    }
     if (!/\.(md|txt)$/i.test(file.name) || file.size > 120000) throw new Error('仅支持不超过120KB的 UTF-8 .md / .txt 文件')
     const body = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer()).replace(/\r\n?/g, '\n')
     if (body.includes('\0') || Array.from(body).length > 30000) throw new Error('正文不能包含空字符，最多30000字符')
@@ -124,7 +143,7 @@ function moreChunks() {
           <button class="button secondary" :disabled="busy">搜索</button></form>
         <p v-if="!items.length" class="muted">还没有资料。可添加获许可的文档节选或自编笔记。</p>
         <button v-for="item in items" :key="item.id" class="reference-item" :class="{ selected: current?.id === item.id }" :disabled="busy" @click="open(item.id)">
-          <strong>{{ item.title }}</strong><small>版本 {{ item.version_no }} · {{ item.metadata.technology || '未指定技术' }}</small>
+          <strong>{{ item.title }}</strong><small>版本 {{ item.version_no }}</small>
         </button>
         <div class="actions"><button class="button secondary" :disabled="busy || page === 1" @click="next(-1)">上一页</button>
           <span>{{ page }}</span><button class="button secondary" :disabled="busy || !more" @click="next(1)">下一页</button></div>
@@ -134,16 +153,17 @@ function moreChunks() {
           <fieldset :disabled="busy">
           <h2>{{ current ? '修订资料：保留原版本' : '录入参考资料' }}</h2>
           <label>标题<input v-model="form.title" required maxlength="160" /></label>
-          <label>导入 UTF-8 文本<input type="file" accept=".md,.txt" @change="importFile" /></label>
+          <div class="file-import-panel">
+            <strong>从文件导入资料</strong>
+            <div class="actions"><button type="button" class="button primary" :disabled="busy" @click="chooseFile('word')">导入 Word 文档（.docx）</button>
+              <button type="button" class="button secondary" :disabled="busy" @click="chooseFile('text')">导入 Markdown / TXT</button></div>
+            <input ref="fileInput" type="file" :accept="importKind === 'word' ? '.docx' : '.md,.txt'" hidden aria-label="选择参考资料文件" @change="importFile" />
+            <small class="muted">Word 最多5 MiB，导入后在下方编辑正文；旧版 .doc 请另存为 .docx。Markdown / TXT 需为UTF-8，最多120KB。</small>
+          </div>
           <label>正文（最多30000字符）<textarea v-model="form.raw_text" required rows="16" /></label>
           <div class="two-columns">
-            <label>文本格式<select v-model="form.content_format"><option value="markdown">Markdown 源文</option><option value="plain">纯文本</option></select></label>
-            <label>出处链接<input v-model="form.source_url" type="url" maxlength="2000" placeholder="仅记录，不自动访问" /></label>
-            <label>技术名称<input v-model="form.technology" maxlength="100" /></label>
-            <label>适用版本<input v-model="form.tech_version" maxlength="100" /></label>
+            <label>正文格式<select v-model="form.content_format"><option value="markdown">Markdown 源文</option><option value="plain">纯文本（Word 导入后使用）</option></select><small class="muted">此处设置正文格式；Word 文件请使用上方“导入 Word 文档”。</small></label>
           </div>
-          <label>来源说明<input v-model="form.source_note" maxlength="500" placeholder="来源描述不等同于系统核验" /></label>
-          <label>授权说明<input v-model="form.license_note" required maxlength="500" /></label>
           <label class="check"><input v-model="ack" type="checkbox" />我确认有权录入和使用这些资料</label>
           <label class="check"><input v-model="form.is_demo" type="checkbox" :disabled="!!current" />自编演示资料</label>
           <div class="actions"><button class="button primary" :disabled="busy || !ack">保存新版本</button>
@@ -177,6 +197,7 @@ function moreChunks() {
 </template>
 
 <style scoped>
+.file-import-panel{display:grid;gap:12px;border:1px solid #cde2d6;background:#f3faf6;padding:18px;border-radius:12px}.file-import-panel input[hidden]{display:none}
 .reference-page { max-width: 1400px; margin: auto; }
 .page-heading,.actions { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
 .page-heading { justify-content:space-between; margin-bottom:24px; }

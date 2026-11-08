@@ -93,7 +93,7 @@ class ExtractionContractTests(unittest.TestCase):
             (httpx.Response(200, text="not json"), "MODEL_INVALID_RESPONSE"),
             (httpx.Response(200, content=b"x" * 262145), "MODEL_RESPONSE_LIMIT"),
             (httpx.Response(200, json={"choices": [None]}), "MODEL_INVALID_RESPONSE"),
-            (httpx.Response(200, json={"choices": [{"finish_reason": "length"}]}), "MODEL_INVALID_RESPONSE"),
+            (httpx.Response(200, json={"choices": [{"finish_reason": "length"}]}), "MODEL_OUTPUT_TRUNCATED"),
         ]
         for response, code in cases:
             handler = Mock(return_value=response)
@@ -148,6 +148,25 @@ class ExtractionHttpTests(unittest.TestCase):
         self.app.state.models = Mock()
         self.app.state.extractions = Mock()
         self.headers = {"Origin": "http://localhost:5173", "X-InterviewFlow-Request": "1"}
+
+    def test_default_shortcuts_require_csrf_and_only_accept_a_version(self):
+        for path, module in (("model-configs", "routes"), ("embedding-configs", "embedding_routes")):
+            with self.subTest(path=path), unittest.mock.patch(
+                    f"backend.modules.model_configs.{module}.select_default") as select:
+                config_id = uuid4()
+                url = f"/api/v1/{path}/{config_id}/default"
+                self.assertEqual(self.client.post(url, json={"row_version": 1}).status_code, 403)
+                for body in ({}, {"row_version": 0}, {"row_version": 1, "api_key": "offline-only-key"}):
+                    self.assertEqual(self.client.post(url, json=body, headers=self.headers).status_code, 422)
+                select.assert_not_called()
+                select.return_value = {"id": str(config_id), "row_version": 2, "is_default": True}
+                response = self.client.post(url, json={"row_version": 1}, headers=self.headers)
+                self.assertEqual(response.status_code, 200)
+                self.assertTrue(response.json()["is_default"])
+                self.assertEqual(select.call_args.args[2:], (config_id, 1))
+                select.side_effect = ApiError(409, "VERSION_CONFLICT", "请刷新列表后重试")
+                self.assertEqual(self.client.post(url, json={"row_version": 1}, headers=self.headers).status_code, 409)
+        self.app.state.models.probe.assert_not_called()
 
     def test_paid_probe_requires_explicit_consent(self):
         url = f"/api/v1/model-configs/{uuid4()}/probe"

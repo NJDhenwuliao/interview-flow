@@ -15,6 +15,21 @@ from backend.tests.test_extraction import RESULT, SOURCE
 
 @unittest.skipUnless(os.getenv("INTERVIEWFLOW_DB_TEST") == "1", "Opt-in real PostgreSQL tests")
 class LibraryDatabaseTests(unittest.TestCase):
+    def test_source_images_include_document_attachments_without_segment_asset(self):
+        _, questions = self.published()
+        qid = questions[0]["id"]
+        source = self.library.detail(self.ta, qid)["sources"][0]
+        self.assertIsNone(source["asset_id"])
+        aid = self.c.scalar(text("""INSERT INTO app.assets(workspace_id,owner_user_id,storage_backend,
+          object_key,mime_type,byte_size,sha256,width,height,scan_state)
+          VALUES(:w,:u,'local',:key,'image/png',10,:hash,2,2,'clean') RETURNING id"""),
+          {"w": self.a["workspace_id"], "u": self.a["id"], "key": str(uuid4()), "hash": "a"*64})
+        self.c.execute(text("""INSERT INTO app.document_asset_links(workspace_id,document_version_id,asset_id,ordinal,role)
+          VALUES(:w,:v,:a,0,'original')"""), {"w": self.a["workspace_id"], "v": source["document_version_id"], "a": aid})
+        self.assertEqual(self.library.sources(self.ta, qid, 1)["items"][0]["images"],
+                         [{"asset_id": str(aid), "ordinal": 0}])
+        self.assert_status(404, lambda: self.library.sources(self.tb, qid, 1))
+
     create = fixtures.ExtractionDatabaseTests.create
     worker = fixtures.ExtractionDatabaseTests.worker
     finish = fixtures.ExtractionDatabaseTests.finish
@@ -34,6 +49,8 @@ class LibraryDatabaseTests(unittest.TestCase):
     def test_library_edit_history_idempotency(self):
         _, questions = self.published()
         q = questions[0]
+        self.assertTrue(q['source_titles'])
+        self.assertEqual(q['source_titles'][0]['title'],self.source['title'])
         light = self.library.detail(self.ta, q["id"], include_sources=False)
         self.assertEqual(light["title"], q["title"])
         self.assertEqual(light["sources"], [])

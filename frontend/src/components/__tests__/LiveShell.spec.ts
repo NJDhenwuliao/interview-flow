@@ -10,6 +10,8 @@ import { useModelConfigUpdates, useModelSettings } from '@/composables/useModelS
 import { liveApi } from '@/services/liveApi'
 import { extractionApi, type ModelConfig } from '@/services/extractionApi'
 import { retrievalApi } from '@/services/retrievalApi'
+import { profileApi, emptyProfile } from '@/services/profileApi'
+vi.mock('@/services/profileApi', async original => ({ ...await original<typeof import('@/services/profileApi')>(), profileApi: { get: vi.fn() } }))
 
 vi.mock('@/services/mode', () => ({ isMock: false }))
 vi.mock('@/services/liveApi', () => ({
@@ -58,6 +60,7 @@ async function open(wrapper: VueWrapper) {
   await flushPromises()
 }
 beforeEach(() => {
+  vi.mocked(profileApi.get).mockResolvedValue({ data: emptyProfile(), row_version: 0 })
   vi.mocked(extractionApi.models).mockResolvedValue([])
   vi.mocked(retrievalApi.configs).mockResolvedValue([])
   // jsdom does not emulate the native top-layer dialog.
@@ -78,6 +81,15 @@ afterEach(() => {
 })
 
 describe('account menu and model settings dialog', () => {
+  it('opens the personal profile from the actual shell menu', async () => {
+    const { wrapper } = await render()
+    await wrapper.find('button[aria-haspopup=menu]').trigger('click')
+    await wrapper.findAll('[role=menuitem]').find(item => item.text().includes('个人信息'))!.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('dialog[open]').exists()).toBe(true)
+    expect(wrapper.find('dialog h2').text()).toBe('个人信息')
+    expect(profileApi.get).toHaveBeenCalledOnce()
+  })
   it('shows the real identity at top right and closes the menu with Escape or an outside click', async () => {
     const { wrapper } = await render()
     expect(wrapper.find('header .account-name').text()).toBe(user.display_name)

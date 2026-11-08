@@ -2,7 +2,8 @@
 import { onBeforeUnmount, onMounted } from 'vue'
 import { useTextSelection, type StudySelection } from '@/composables/useTextSelection'
 import type { StudyAnchor, StudyIntent } from '@/services/studyApi'
-const props = defineProps<{ text: string; anchor: StudyAnchor; code?: boolean }>()
+import AnswerMarkdown from '@/components/AnswerMarkdown.vue'
+const props = defineProps<{ text: string; anchor: StudyAnchor; code?: boolean; markdown?: boolean }>()
 const emit = defineEmits<{ ask: [selection: StudySelection] }>()
 const { toolbar, capture } = useTextSelection()
 const labels: [StudyIntent, string][] = [['explain', '解释'], ['example', '举例'], ['compare', '比较'], ['custom', '问AI']]
@@ -17,7 +18,8 @@ onMounted(() => { window.addEventListener('scroll', hide, true); window.addEvent
 onBeforeUnmount(() => { window.removeEventListener('scroll', hide, true); window.removeEventListener('resize', hide); window.removeEventListener('keydown', key) })
 </script>
 <template>
-  <pre class="study-text" :class="{ code }" @pointerup="capture($event, anchor, text)" @keyup="capture($event, anchor, text)">{{ text }}</pre>
+  <div v-if="markdown" @pointerup="capture($event, anchor, text)" @keyup="capture($event, anchor, text)"><AnswerMarkdown :source="text" :code="code" /></div>
+  <pre v-else class="study-text" :class="{ code }" @pointerup="capture($event, anchor, text)" @keyup="capture($event, anchor, text)">{{ text }}</pre>
   <Teleport to="body">
     <div v-if="toolbar" class="selection-tools" role="toolbar" aria-label="选段学习"
       :style="{ left: toolbar.x+'px', top: toolbar.y+'px' }" @pointerdown.prevent>

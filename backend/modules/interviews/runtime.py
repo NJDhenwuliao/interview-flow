@@ -1,5 +1,6 @@
 """Fenced interview graph runtime. No model retries except explicit durable consent."""
 import json
+import re
 from backend.core.paths import BACKEND_ROOT
 
 from langgraph.types import Command
@@ -10,6 +11,8 @@ from sqlalchemy.exc import DBAPIError
 from backend.core.errors import ApiError
 from backend.modules.interviews.graph import build_graph
 from backend.modules.interviews.schemas import InterviewPlan, EvaluationResult, ReportResult, validate_evaluation
+from backend.modules.interviews.schemas import TrainingEvaluationResult, validate_training_evaluation
+from backend.infrastructure.models.chat_gateway import MAX_OUTPUT_TOKENS
 from backend.modules.references.chunking import tokens
 from backend.infrastructure.database.checkpoints import ScopedCheckpointSaver
 from backend.modules.references.service import digest
@@ -68,7 +71,8 @@ class InterviewRuntime:
         model_snapshot = {k: config[k] for k in ("id", "name", "provider", "model", "base_url")}
         model_snapshot["row_version"] = s["config_version"]
         prefix = "training" if s.get("policy_version") == "training_policy_v1" else "interview"
-        prompt = (ASSETS/"prompts"/f"{prefix}_{kind}_v1.txt").read_text(encoding="utf-8")
+        version = "v3" if prefix == "training" and kind == "evaluation" else ("v2" if prefix == "training" and kind == "report" else "v1")
+        prompt = (ASSETS/"prompts"/f"{prefix}_{kind}_{version}.txt").read_text(encoding="utf-8")
         messages = [
             {"role": "system", "content": prompt+"\nJSON Schema:\n"+json.dumps(schema.model_json_schema(), ensure_ascii=False)},
             {"role": "user", "content": json.dumps(content, ensure_ascii=False, default=str)},
@@ -86,7 +90,14 @@ class InterviewRuntime:
             raise ExecutionBlocked(code, kind)
         usage = {}
         try:
-            raw, usage = self.gateway.call(config, messages, max_output_tokens=limit)
+            options = {"max_output_tokens": limit}
+            if limit > 6000:
+                options["timeout_seconds"] = 150
+            raw, usage = self.gateway.call(config, messages, **options)
+            # Unwrap only an entire JSON block; never extract arbitrary fragments.
+            fenced = re.fullmatch(r"\s*```(?:json)?\s*\n(.*?)\n```\s*", raw, re.S | re.I)
+            if fenced:
+                raw = fenced.group(1)
             result = validate(schema.model_validate_json(raw)).model_dump(mode="json")
         except ApiError as exc:
             code, usage = exc.code, getattr(exc, "usage", usage)
@@ -174,12 +185,16 @@ class InterviewRuntime:
             raise ExecutionBlocked("ANSWER_NOT_AVAILABLE", "evaluation")
         bundle, evidence = self.evidence(snap)
         candidate = next(q for q in snap["candidates"] if q["question_id"] == item["question_id"])
-        rubric = json.loads((ASSETS/"rubrics"/"interview_v1.json").read_text(encoding="utf-8"))
+        training = s.get("policy_version") == "training_policy_v1"
+        rubric = json.loads((ASSETS/"rubrics"/("training_v2.json" if training else "interview_v1.json")).read_text(encoding="utf-8"))
         call = self._model("evaluation", "evaluation:"+item["id"], {
             "target": s["settings"]["target"], "prompt": item["prompt_text"], "kind": candidate["kind"],
+            "learner_context": s.get("learner_context") or {},
             "depth": item["depth"], "answer": answer["body"], "evidence": evidence, "rubric": rubric,
             "history": [{"prompt": h["prompt"], "body": h["body"][:1500]} for h in snap["history"][:-1]][-2:],
-        }, EvaluationResult, 1600, lambda r: validate_evaluation(r, answer["body"], {e["label"] for e in evidence}, candidate["kind"]))
+        }, TrainingEvaluationResult if training else EvaluationResult, MAX_OUTPUT_TOKENS if training else 6000,
+            lambda r: (validate_training_evaluation if training else validate_evaluation)(
+                r, answer["body"], {e["label"] for e in evidence}, candidate["kind"]))
         self.step("evaluation", invocation_id=call["id"])
 
     def report(self, snap):
@@ -187,7 +202,7 @@ class InterviewRuntime:
         assessments = [a for a in snap["assessments"] if a["created_at"] <= s["finished_at"]]
         facts = snap["facts"]
         summary = {**facts, "target": s["settings"]["target"], "mode": s["mode"],
-                   "limitations": "AI练习评价尚未人工校准；资料不足不计为0分；费用以供应商账单为准。"}
+                   "limitations": "AI练习评价尚未人工校准；无资料时可按模型知识评分，未独立核验；费用以供应商账单为准。"}
         call = None
         if assessments:
             allowed = {a["id"] for a in assessments}
@@ -197,8 +212,8 @@ class InterviewRuntime:
                 return result
             call = self._model("report", "report:v1", {
                 "facts": summary, "assessments": [
-                    {k: (a[k][:300] if k == "rationale" else a[k])
-                     for k in ("id", "dimension", "state", "score", "rationale", "uncertainty")} for a in assessments],
+                    {k: (a[k][:500] if k == "rationale" else a.get(k))
+                     for k in ("id", "dimension", "state", "score", "score_scale", "basis", "rationale", "uncertainty")} for a in assessments],
             }, ReportResult, 2500, validate)
         self.step("report", summary=summary, hash=digest([summary, [a["id"] for a in assessments]]),
                   invocation_id=call["id"] if call else None)

@@ -88,6 +88,8 @@ class AnswerContractTests(unittest.TestCase):
         gateway.call.return_value = ('{"bad":true}', {"total_tokens": 30})
         self.assertTrue(process_one(engine, gateway))
         self.assertEqual(gateway.call.call_count, 1)
+        self.assertEqual(gateway.call.call_args.kwargs["max_output_tokens"], 16384)
+        self.assertEqual(gateway.call.call_args.kwargs["timeout_seconds"], 150)
         params = connection.scalar.call_args.args[1]
         self.assertIn("30", params["usage"])
         self.assertEqual(params["error"], "ANSWER_INVALID")

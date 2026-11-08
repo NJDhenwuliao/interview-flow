@@ -16,6 +16,7 @@ from backend.infrastructure.models.openai_compatible import endpoint, pinned_req
 ENDPOINT = "https://api.deepseek.com/chat/completions"
 MAX_CONTENT_BYTES = 262144
 MAX_STREAM_BYTES = 2 * 1024 * 1024
+MAX_OUTPUT_TOKENS = 16384
 
 
 def stream_lines(response, started, seconds):
@@ -68,9 +69,11 @@ class ModelGateway:
         self.transport = transport  # Only injected by offline tests, never from API input.
 
     def call(self, config: dict, messages: list, *, probe=False, max_output_tokens=6000, on_delta=None,
-             on_reasoning_summary=None) -> tuple[str, dict]:
-        if not isinstance(max_output_tokens, int) or isinstance(max_output_tokens, bool) or not 32 <= max_output_tokens <= 6000:
+             on_reasoning_summary=None, timeout_seconds=75) -> tuple[str, dict]:
+        if not isinstance(max_output_tokens, int) or isinstance(max_output_tokens, bool) or not 32 <= max_output_tokens <= MAX_OUTPUT_TOKENS:
             raise ValueError("Output budget outside supported bounds")
+        if not isinstance(timeout_seconds, int) or isinstance(timeout_seconds, bool) or not 15 <= timeout_seconds <= 150:
+            raise ValueError("Time budget outside supported bounds")
         if config["provider"] not in ("deepseek", "openai_compatible"):
             raise ApiError(422, "MODEL_UNSUPPORTED", "不支持的聊天模型协议")
         base_url = config.get("base_url") or "https://api.deepseek.com"
@@ -80,13 +83,17 @@ class ModelGateway:
         measured = {}
         payload = {"model": config["model"], "messages": messages, "stream": bool(on_delta),
                    "max_tokens": 32 if probe else max_output_tokens}
+        # The legacy fixed DeepSeek configuration only supports an 8K output
+        # window; custom compatible configurations retain the requested budget.
+        if config["provider"] == "deepseek":
+            payload["max_tokens"] = min(payload["max_tokens"], 8192)
         if config.get("recognition_mode") == "openai_ocr":
             payload["temperature"] = 0
         if not probe and config.get("json_mode", True):
             payload["response_format"] = {"type": "json_object"}
         try:
             # No automatic retries, redirects or environment proxy credentials.
-            with httpx.Client(timeout=httpx.Timeout(12 if probe else 60, connect=5),
+            with httpx.Client(timeout=httpx.Timeout(12 if probe else timeout_seconds, connect=5),
                               trust_env=False, follow_redirects=False, transport=self.transport) as client:
                 with client.stream("POST", target, headers={**host_headers, "Authorization": f"Bearer {key}"},
                                    extensions=extensions, json=payload) as response:
@@ -98,7 +105,7 @@ class ModelGateway:
                     streaming = bool(on_delta) and 'application/json' not in response.headers.get('content-type', '')
                     if streaming:
                         content_parts, usage, finish_reason, content_bytes = [], {}, None, 0
-                        for line in stream_lines(response, started, 15 if probe else 150):
+                        for line in stream_lines(response, started, 15 if probe else (150 if on_delta else timeout_seconds)):
                             if not line.startswith("data:"):
                                 continue
                             data = line[5:].strip()
@@ -132,7 +139,7 @@ class ModelGateway:
                         body = bytearray()
                         for chunk in response.iter_bytes():
                             body.extend(chunk)
-                            if len(body) > MAX_CONTENT_BYTES or time.monotonic() - started > (15 if probe else 75):
+                            if len(body) > MAX_CONTENT_BYTES or time.monotonic() - started > (15 if probe else timeout_seconds):
                                 raise ApiError(502, "MODEL_RESPONSE_LIMIT", "模型响应超出大小或时间限制")
                         value = json.loads(body)
             usage = value.get("usage", {})
@@ -140,13 +147,39 @@ class ModelGateway:
                         if k in ("prompt_tokens", "completion_tokens", "total_tokens")
                         and isinstance(v, int) and not isinstance(v, bool) and v >= 0}
             measured["latency_ms"] = int((time.monotonic() - started) * 1000)
+            details = usage.get("completion_tokens_details")
+            reasoning_tokens = details.get("reasoning_tokens") if isinstance(details, dict) else None
+            if isinstance(reasoning_tokens, int) and not isinstance(reasoning_tokens, bool) and reasoning_tokens >= 0:
+                measured["reasoning_tokens"] = reasoning_tokens
+            measured["output_token_limit"] = payload["max_tokens"]
             choice = value["choices"][0]
-            if choice.get("finish_reason") != "stop" or not isinstance(choice["message"]["content"], str):
+            reason = choice.get("finish_reason")
+            code_message = {
+                "length": ("MODEL_OUTPUT_TRUNCATED", "模型达到输出上限，回答未完成；不会自动重试"),
+                "content_filter": ("MODEL_RESPONSE_FILTERED", "供应商未返回可用回答，请调整内容或模型"),
+            }.get(reason)
+            if code_message:
+                failure = ApiError(502, *code_message)
+                failure.usage = measured
+                raise failure
+            message = choice["message"]
+            content = message.get("content")
+            # Standard compatible APIs may encode text as typed content parts.
+            if isinstance(content, list) and all(isinstance(p, dict) and p.get("type") == "text"
+                                                  and isinstance(p.get("text"), str) for p in content):
+                content = "".join(p["text"] for p in content)
+            if message.get("refusal") or (isinstance(content, str) and not content.strip()):
+                failure = ApiError(502, "MODEL_EMPTY_RESPONSE", "模型没有返回正文，请检查模型配置或选择其他模型")
+                failure.usage = measured
+                raise failure
+            # Non-stream compatible services sometimes omit the optional finish
+            # marker. Consumers still validate their complete structured schema.
+            if reason not in (None, "stop") or (streaming and reason is None) or not isinstance(content, str):
                 raise ValueError()
             if on_delta and not streaming:
                 # Some compatible services return JSON despite stream=true.
-                on_delta(choice["message"]["content"])
-            return choice["message"]["content"], measured
+                on_delta(content)
+            return content, measured
         except httpx.TimeoutException:
             raise ApiError(504, "MODEL_OUTCOME_UNKNOWN", "模型请求超时，可能已计费；不会自动重试") from None
         except httpx.HTTPError:

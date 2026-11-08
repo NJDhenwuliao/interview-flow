@@ -2,8 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId } from 'vue'
 import AppIcon from './AppIcon.vue'
 
-defineProps<{ displayName: string; detail: string; canLogout?: boolean; loggingOut?: boolean }>()
-const emit = defineEmits<{ settings: []; logout: [] }>()
+defineProps<{ displayName: string; detail: string; canLogout?: boolean; loggingOut?: boolean; canProfile?: boolean }>()
+const emit = defineEmits<{ settings: []; logout: []; profile: [] }>()
 const expanded = ref(false)
 const root = ref<HTMLElement>()
 const trigger = ref<HTMLButtonElement>()
@@ -20,9 +20,10 @@ function close(restore = false) {
   expanded.value = false
   if (restore) trigger.value?.focus()
 }
-function choose(kind: 'settings' | 'logout') {
+function choose(kind: 'settings' | 'logout' | 'profile') {
   close(true)
   if (kind === 'settings') emit('settings')
+  else if (kind === 'profile') emit('profile')
   else emit('logout')
 }
 function outside(event: PointerEvent) {
@@ -38,10 +39,10 @@ function keydown(event: KeyboardEvent) {
     items.value[target]?.focus()
   }
 }
-function focusout() {
-  void nextTick(() => {
-    if (!root.value?.contains(document.activeElement)) close()
-  })
+function focusout(event: FocusEvent) {
+  // During a native focus transition activeElement can briefly be <body>.
+  // Use the destination so moving between menu buttons cannot remove the click target.
+  if (event.relatedTarget && !root.value?.contains(event.relatedTarget as Node)) close()
 }
 onMounted(() => document.addEventListener('pointerdown', outside))
 onBeforeUnmount(() => document.removeEventListener('pointerdown', outside))
@@ -63,6 +64,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside))
         <div><strong>{{ displayName }}</strong><small>{{ detail }}</small></div>
       </div>
       <button role="menuitem" @click="choose('settings')"><AppIcon name="Settings2" /><span>模型设置<small>聊天模型与 Embedding 配置</small></span><AppIcon name="ChevronRight" :size="14" /></button>
+      <button v-if="canProfile" role="menuitem" @click="choose('profile')"><AppIcon name="UserRound" /><span>个人信息<small>经验、技术栈、项目、开源与简历</small></span><AppIcon name="ChevronRight" :size="14" /></button>
       <button v-if="canLogout" role="menuitem" class="account-logout" :disabled="loggingOut" @click="choose('logout')">
         <AppIcon name="LogOut" /><span>{{ loggingOut ? '正在退出…' : '退出登录' }}</span>
       </button>

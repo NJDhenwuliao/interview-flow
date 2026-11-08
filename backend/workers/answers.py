@@ -12,11 +12,14 @@ from backend.modules.answers.schemas import AnswerResult, validate_citations
 from backend.core.config import Settings
 from backend.core.errors import ApiError
 from backend.workers.common import verify_worker
-from backend.infrastructure.models.chat_gateway import KeyVault, ModelGateway
+from backend.infrastructure.models.chat_gateway import KeyVault, ModelGateway, MAX_OUTPUT_TOKENS
 from backend.infrastructure.redis.task_signal import TaskSignal
 from backend.infrastructure.models.embedding_gateway import EmbeddingGateway
 from backend.modules.interviews.runtime import process_one as process_interview
 from backend.modules.study.runtime import process_one as process_study
+from backend.workers.concurrent import run_lanes
+from backend.workers.resume import process_one as process_resume
+from backend.infrastructure.storage.images import LocalImageStorage
 
 logger = logging.getLogger("interviewflow.answers")
 
@@ -33,11 +36,15 @@ def process_one(engine, gateway):
     try:
         general = job.get("answer_mode") == "general"
         evidence = job.get("evidence") or []
-        prompt = PROMPTS_ROOT.joinpath("answer_general_v1.txt" if general else "answer_v1.txt").read_text(encoding="utf-8")
+        prompt_name = job.get("prompt_version") or ("answer_general_v1" if general else "answer_v1")
+        if prompt_name not in {"answer_v1", "answer_general_v1", "answer_v2", "answer_general_v2", "answer_v3", "answer_general_v3", "answer_v4", "answer_general_v4"}:
+            raise ValueError("Unknown answer prompt")
+        prompt = PROMPTS_ROOT.joinpath(prompt_name+".txt").read_text(encoding="utf-8")
         content, usage = gateway.call(job, [
             {"role": "system", "content": prompt+"\nJSON Schema:\n"+json.dumps(AnswerResult.model_json_schema(), ensure_ascii=False)},
-            {"role": "user", "content": json.dumps({"question": job["title"], "evidence": evidence}, ensure_ascii=False)},
-        ])
+            {"role": "user", "content": json.dumps({"question": job["title"], "evidence": evidence,
+                "interview_context": job.get("interview_context") or []}, ensure_ascii=False)},
+        ], max_output_tokens=MAX_OUTPUT_TOKENS, timeout_seconds=150)
         answer = AnswerResult.model_validate_json(content, context={"general": general})
         validate_citations(answer, {e["label"] for e in evidence}, general=general)
         if general:
@@ -65,6 +72,8 @@ def process_one(engine, gateway):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--once", action="store_true")
+    parser.add_argument("--answer-concurrency", type=int, choices=range(1,5), default=2,
+                        help="Parallel reference-answer lanes (1–4), plus one assistant and one training lane")
     args = parser.parse_args()
     config = Settings.from_env()
     password = os.getenv("WORKER_DB_PASSWORD")
@@ -79,13 +88,20 @@ def main():
     gateway, embedding_gateway = ModelGateway(vault), EmbeddingGateway(vault)
     study_signal = TaskSignal(config, purpose="study")
     priority = 0
-    processors = (lambda: process_one(engine, gateway),
+    storage = LocalImageStorage(config.upload_root)
+    processors = (lambda: process_resume(engine, gateway, storage) or process_one(engine, gateway),
                   lambda: process_interview(engine, gateway, embedding_gateway),
                   lambda: process_study(engine, gateway))
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     try:
         verify_worker(engine)
         logger.info("answer_worker_ready")
+        if not args.once:
+            def wait_for_hint():
+                if not (signal.pending() or interview_signal.pending() or study_signal.pending()):
+                    time.sleep(0.5)
+            run_lanes([processors[0]] * args.answer_concurrency + [processors[1], processors[2]], wait_for_hint)
+            return
         while True:
             try:
                 worked = False
