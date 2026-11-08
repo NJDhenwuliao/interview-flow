@@ -7,18 +7,53 @@ from uuid import uuid4
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
-from backend.modules.answers.schemas import AnswerCreate, GeneralAnswerCreate, AnswerAction, AnswerRevision, AnswerResult
+from backend.modules.answers.schemas import AnswerCreate, GeneralAnswerCreate, BatchAnswerCreate, AnswerAction, AnswerRevision, AnswerResult
 from backend.modules.references.schemas import ReferenceInput, ReferenceUpdate, PreviewInput
 from backend.modules.references.service import ReferenceService
 from backend.modules.retrieval.service import RetrievalService
 from backend.modules.answers.jobs import AnswerJobService
 from backend.modules.answers.service import AnswerService
+from backend.modules.library.schemas import LibraryFilter
 from backend.tests import test_library_database as library_fixtures
 from backend.tests.test_answers import ANSWER
 
 
 @unittest.skipUnless(os.getenv("INTERVIEWFLOW_DB_TEST") == "1", "Opt-in real PostgreSQL tests")
 class AnswerDatabaseTests(unittest.TestCase):
+    def test_answer_freezes_interview_context_and_rejects_changed_source(self):
+        from backend.modules.library.schemas import ClassificationEdit
+        q = self.library.detail(self.ta, self.qid)
+        jid = self.answer_jobs.create(self.ta, self.qid,
+            GeneralAnswerCreate(question_version_id=q["question_version_id"], consent=True), uuid4())["id"]
+        job = self.worker("SELECT app.claim_answer()")
+        context = job["interview_context"]
+        self.assertEqual(job["prompt_version"], "answer_general_v4")
+        self.assertTrue(context)
+        self.assertEqual(context[0]["document_id"], str(q["sources"][0]["document_id"]))
+        self.assertNotIn("candidate_background", context[0])
+        source = q["sources"][0]
+        self.library.classify(self.ta, self.qid, ClassificationEdit(row_version=q["row_version"],
+            occurrence_id=source["occurrence_id"], classification_version=source["classification_version"],
+            company_id=source["company_id"], role_id=source["role_id"], employment="internship",
+            recruitment="campus", reason="更正训练背景"), uuid4())
+        self.assertFalse(self.worker("SELECT app.finish_answer(:id,:lease,NULL,'{}','TEST_FAILURE')",
+                         {"id": jid, "lease": job["lease_token"]}))
+        self.assertEqual(self.answer_jobs.detail(self.ta, jid)["status"], "invalidated")
+
+    def test_batch_enqueues_distinct_jobs_and_replays_without_paid_calls(self):
+        questions=self.library.list(self.ta,LibraryFilter())['items']
+        items=[{'question_id':q['id'],'question_version_id':q['question_version_id']} for q in questions]
+        payload=BatchAnswerCreate(items=items,consent=True)
+        key=uuid4()
+        result=self.answer_jobs.create_batch(self.ta,payload,key)
+        self.assertTrue(all(item['job_id'] for item in result['items']))
+        self.assertEqual(self.answer_jobs.create_batch(self.ta,payload,key),result)
+        ids=[item['job_id'] for item in result['items']]
+        self.assertEqual(len(self.answer_jobs.batch_status(self.ta,ids)['items']),len(ids))
+        self.assertEqual(self.answer_jobs.batch_status(self.tb,ids)['items'],[])
+        foreign=self.answer_jobs.create_batch(self.tb,payload,uuid4())
+        self.assertTrue(all(item['status']=='rejected' for item in foreign['items']))
+
     create = library_fixtures.LibraryDatabaseTests.create
     worker = library_fixtures.LibraryDatabaseTests.worker
     finish = library_fixtures.LibraryDatabaseTests.finish

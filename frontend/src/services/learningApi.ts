@@ -44,6 +44,7 @@ export interface LearningResponse {
 export interface LearningPage<T> { items: T[]; has_more: boolean; page?: number; next_cursor?: number | null }
 const root = '/learning'
 export const learningApi = {
+  selection: (f: LibraryFilters, tab: string, view: string) => request<{ ids: string[]; has_more: boolean }>(`${root}/selection?${new URLSearchParams({ ...libraryQuery(f), tab, view })}`),
   overview: (f: LibraryFilters, signal?: AbortSignal) => request<LearningOverview>(`${root}/overview?${new URLSearchParams(libraryQuery(f))}`, { signal }),
   state: (q: string) => request<LearningState>(`${root}/questions/${q}/state`),
   questions: (f: LibraryFilters, page = 1, signal?: AbortSignal) => request<LearningPage<LibraryQuestion & { self_assessment: SelfAssessment }>>(`${root}/questions?${new URLSearchParams(libraryQuery(f,page))}`, { signal }),

@@ -56,6 +56,24 @@ async function open(wrapper: ReturnType<typeof mount>) {
   await flushPromises()
 }
 describe('study send recovery and draft protection', () => {
+  it('sends on Enter, keeps Shift+Enter and IME confirmation for text input', async () => {
+    const wrapper=await render();await open(wrapper)
+    vi.mocked(studyApi.send).mockResolvedValue({receipt:{thread_id:tid,job_id:pid}})
+    const input=wrapper.find('textarea')
+    await input.trigger('keydown',{key:'Enter',shiftKey:true})
+    await input.trigger('keydown',{key:'Enter',isComposing:true})
+    expect(studyApi.send).not.toHaveBeenCalled()
+    await input.trigger('keydown',{key:'Enter'});await flushPromises()
+    expect(studyApi.send).toHaveBeenCalledOnce()
+  })
+  it('truncates history titles by Unicode characters and keeps original selection', async () => {
+    const wrapper=await render()
+    const selected='😀'.repeat(40)
+    vi.mocked(studyApi.threads).mockResolvedValue({items:[{...thread,selected_text:selected}],has_more:false,next_cursor:null})
+    await (wrapper.vm as unknown as {openRecent:()=>Promise<void>}).openRecent();await flushPromises()
+    expect(wrapper.find('.discussion-title').text()).toBe('😀'.repeat(28)+'…')
+    expect(wrapper.find('.history-row>button').attributes('title')).toBe(selected)
+  })
   it('prepares and sends with one click and blocks a duplicate click while preparing', async () => {
     const wrapper = await render(); await open(wrapper)
     let finish!: (v: Awaited<ReturnType<typeof studyApi.prepare>>) => void

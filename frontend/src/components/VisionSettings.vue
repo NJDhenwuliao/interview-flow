@@ -4,6 +4,7 @@ import { extractionApi, type ModelConfig } from '@/services/extractionApi'
 import { useModelProbe } from '@/composables/useModelProbe'
 import AppDialog from '@/components/AppDialog.vue'
 import ModelProbeResult from './ModelProbeResult.vue'
+import { syncDefaultDraft } from '@/composables/syncDefaultDraft'
 const { probe: probeModel, remaining: probeCooldown, result: probeResult } = useModelProbe()
 const emit = defineEmits<{ changed: [] }>()
 const models = ref<ModelConfig[]>([])
@@ -22,7 +23,18 @@ const snapshot = ref(JSON.stringify(form))
 const dirty = computed(() => JSON.stringify(form) !== snapshot.value)
 defineExpose({ busy, dirty })
 let alive = true
-async function load() { const rows = await extractionApi.visionModels(); if (alive) models.value = rows }
+async function load() {
+  const rows = await extractionApi.visionModels()
+  if (alive) { models.value = rows; syncDefaultDraft(editing, form, snapshot, rows) }
+}
+function makeDefault(model: ModelConfig) {
+  void run(async () => {
+    await extractionApi.setDefault(model)
+    if (!alive) return
+    emit('changed'); notice.value = `已将“${model.name}”设为默认图片识别模型。`
+    await load()
+  })
+}
 function reset() { editing.value = null; Object.assign(form, defaults()); snapshot.value = JSON.stringify(form) }
 function edit(m: ModelConfig) {
   editing.value = m
@@ -98,9 +110,10 @@ onBeforeUnmount(() => { alive = false; form.api_key = ''; models.value = [] })
       </fieldset>
     </form>
     <section aria-label="已保存的图片识别模型">
+      <button class="button secondary" :disabled="busy" @click="run(load)">刷新配置</button>
       <div v-for="m in models" :key="m.id" class="vision-card"><h3>{{ m.name }} <span v-if="m.is_default" class="tag green">默认</span><span v-if="!m.enabled" class="tag">停用</span></h3>
         <span class="tag">{{ modeLabels[m.recognition_mode || 'multimodal'] }}</span><p class="muted">{{ m.model }} · {{ m.base_url }} · {{ m.key_hint }}</p>
-        <div class="form-actions"><button class="button secondary" :disabled="busy" @click="edit(m)">编辑</button><button class="button secondary" :disabled="busy || !m.enabled || probeCooldown > 0" @click="probe(m)">{{ probeCooldown ? `等待 ${probeCooldown} 秒后测试` : '测试图片识别（可能计费）' }}</button><button class="button danger" :disabled="busy" @click="remove(m)">删除</button></div>
+        <div class="form-actions"><button class="button secondary" :disabled="busy || !m.enabled || m.is_default" @click="makeDefault(m)">{{ m.is_default ? '当前默认' : '设为默认' }}</button><button class="button secondary" :disabled="busy" @click="edit(m)">编辑</button><button class="button secondary" :disabled="busy || !m.enabled || probeCooldown > 0" @click="probe(m)">{{ probeCooldown ? `等待 ${probeCooldown} 秒后测试` : '测试图片识别（可能计费）' }}</button><button class="button danger" :disabled="busy" @click="remove(m)">删除</button></div>
       </div><p v-if="!models.length" class="empty-state">尚未配置图片识别模型。</p>
     </section>
   </div>

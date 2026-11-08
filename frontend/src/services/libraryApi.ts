@@ -9,11 +9,13 @@ export interface LibraryQuestion {
   question_kind: ExtractedQuestion['kind']; topic_labels: string[]; created_at: string
   source_count?: number; matched_source_count?: number
   is_favorite?: boolean
+  source_titles?: { id: string; title: string }[]
 }
 export interface QuestionSource {
   occurrence_id: string; raw_question: string; question_origin: string; extraction_job_id: string
   document_id: string; source_title: string; evidence: string; is_demo: boolean; review_origin?: 'manual' | 'automatic'
   asset_id?: string | null; page_no?: number | null
+  images?: { asset_id: string; ordinal: number }[]
   company_raw: string | null; role_raw: string | null
   company_id: string | null; role_id: string | null; company: string | null; role: string | null
   employment: string; recruitment: string; classification_version: number | null

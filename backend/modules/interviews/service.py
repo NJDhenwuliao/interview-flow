@@ -9,9 +9,10 @@ from backend.modules.interviews.schemas import InterviewScope
 from backend.modules.interviews.candidates import manifest
 from backend.modules.references.service import digest
 from backend.modules.sources.service import lock_workspace
+from backend.modules.profile.service import profile_context
 
 PUBLIC = """id,mode,status,row_version,question_limit,followup_limit,call_count,retry_count,
- report_status,end_reason,error_code,blocked_stage,current_item_id,plan_hash,plan_origin,
+ report_status,end_reason,error_code,blocked_stage,current_item_id,plan_hash,plan_origin,rubric_version,
  started_at,finished_at,created_at,updated_at,model_config_id,config_version,settings,policy_version"""
 
 
@@ -113,12 +114,13 @@ class InterviewService:
                 "description": payload.target.description, "target": payload.target.model_dump_json()})
             c.execute(text("""INSERT INTO app.interview_sessions(id,workspace_id,owner_user_id,target_profile_version_id,
               settings,mode,question_limit,followup_limit,model_config_id,config_version,embedding_config_id,
-              embedding_config_version,client_request_id,request_hash,policy_version)
-              VALUES(:id,:w,:u,:v,CAST(:settings AS jsonb),:mode,:n,:f,:m,:mv,:e,:ev,:key,:hash,'training_policy_v1')"""), {
+              embedding_config_version,client_request_id,request_hash,policy_version,rubric_version,learner_context)
+              VALUES(:id,:w,:u,:v,CAST(:settings AS jsonb),:mode,:n,:f,:m,:mv,:e,:ev,:key,:hash,'training_policy_v1','training_rubric_v2',CAST(:learner AS jsonb))"""), {
                 "id": sid, "w": who["workspace_id"], "u": who["user_id"], "v": version,
                 "settings": payload.model_dump_json(), "mode": payload.mode, "n": payload.question_limit,
                 "f": payload.followup_limit, "m": payload.model_config_id, "mv": payload.model_config_version,
-                "e": payload.embedding_config_id, "ev": payload.embedding_config_version, "key": key, "hash": hashed})
+                "e": payload.embedding_config_id, "ev": payload.embedding_config_version, "key": key, "hash": hashed,
+                "learner": json.dumps(profile_context(c),ensure_ascii=False)})
             for ordinal, candidate in enumerate(frozen["candidates"], 1):
                 cid = uuid4()
                 c.execute(text("""INSERT INTO app.interview_candidates(id,workspace_id,session_id,
@@ -317,7 +319,8 @@ class InterviewService:
                 item = dict(row)
                 if not item["available"]:
                     item["prompt_text"], item["question_id"] = "", None
-                item["evaluations"] = [dict(r) for r in c.execute(text("""SELECT e.id,e.limitations,
+                item["evaluations"] = [dict(r) for r in c.execute(text("""SELECT e.id,e.limitations,e.score_scale,
+                  e.overall_score,e.overall_rationale,e.shortcomings,e.improved_answer,e.rubric_version,
                   COALESCE((SELECT jsonb_agg(to_jsonb(a)||jsonb_build_object(
                     'answer_evidence',COALESCE((SELECT jsonb_agg(jsonb_build_object('kind',z.kind,'char_start',z.char_start,
                       'char_end',z.char_end,'quote',z.quote)) FROM app.interview_assessment_evidence z WHERE z.assessment_id=a.id),'[]'),

@@ -43,9 +43,9 @@ class InterviewTarget(InputModel):
 class InterviewScope(InputModel):
     filters: LibraryFilter = Field(default_factory=LibraryFilter)
     question_id: UUID | None = None
-    question_ids: list[UUID] | None = Field(default=None, min_length=1, max_length=10)
-    include_automatic: StrictBool = False
-    include_demo: StrictBool = False
+    question_ids: list[UUID] | None = Field(default=None, min_length=1, max_length=200)
+    include_automatic: StrictBool = True
+    include_demo: StrictBool = True
 
     @model_validator(mode="after")
     def bounded_set(self):
@@ -186,6 +186,88 @@ class EvaluationResult(InputModel):
         if self.suggested_action == "follow_up" and not self.follow_up.strip():
             raise ValueError("Follow-up text required")
         return self
+
+
+class TrainingAssessment(DimensionAssessment):
+    score: StrictInt | None = Field(default=None, ge=0, le=10)
+    basis: Literal["model_knowledge", "reference", "answer_text"]
+
+
+class TrainingShortcoming(InputModel):
+    issue: str = Field(min_length=1, max_length=500)
+    why: str = Field(min_length=1, max_length=800)
+    improvement: str = Field(min_length=1, max_length=1000)
+    _text = field_validator("issue", "why", "improvement")(clean)
+
+    @model_validator(mode="after")
+    def nonempty(self):
+        if not all(value.strip() for value in (self.issue, self.why, self.improvement)):
+            raise ValueError("Empty coaching feedback")
+        return self
+
+
+class TrainingEvaluationResult(InputModel):
+    score_scale: Literal[10] = 10
+    assessments: list[TrainingAssessment] = Field(min_length=5, max_length=5)
+    overall_score: float = Field(ge=0, le=10, allow_inf_nan=False, multiple_of=0.1)
+    overall_rationale: str = Field(min_length=1, max_length=1500)
+    shortcomings: list[TrainingShortcoming] = Field(default_factory=list, max_length=6)
+    improved_answer: str = Field(default="", max_length=6000)
+    suggested_action: Literal["follow_up", "next_question"] = "next_question"
+    follow_up: str = Field(default="", max_length=2000)
+    follow_up_references: list[str] = Field(default_factory=list, max_length=8)
+    limitations: str = Field(default="", max_length=2000)
+    _text = field_validator("overall_rationale", "improved_answer", "follow_up", "limitations")(clean)
+
+    @field_validator("overall_score", mode="before")
+    @classmethod
+    def numeric_score(cls, value):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError("Score must be numeric")
+        return value
+
+    @model_validator(mode="after")
+    def coaching_required(self):
+        if {a.dimension for a in self.assessments} != set(DIMENSIONS):
+            raise ValueError("Five distinct dimensions required")
+        if not self.overall_rationale.strip() or not any(a.state == "scored" for a in self.assessments):
+            raise ValueError("Overall score requires an actual assessment")
+        if self.overall_score < 8 and (not self.shortcomings or not self.improved_answer.strip()):
+            raise ValueError("Below 8 requires shortcomings and an improved answer")
+        if self.suggested_action == "follow_up" and not self.follow_up.strip():
+            raise ValueError("Follow-up text required")
+        return self
+
+
+def validate_training_evaluation(result: TrainingEvaluationResult, body: str, labels: set[str], kind: str):
+    """Verify provenance and exact quotations, without treating a source as required for scoring."""
+    for assessment in result.assessments:
+        if not assessment.rationale.strip():
+            raise ValueError("Empty assessment")
+        if assessment.basis == "reference":
+            if not assessment.references:
+                raise ValueError("Reference basis needs real citations")
+        elif assessment.references:
+            raise ValueError("Only reference-based assessments may cite references")
+        if assessment.dimension == "expression":
+            if assessment.basis != "answer_text":
+                raise ValueError("Expression is based on the user's answer")
+        elif assessment.basis == "answer_text":
+            raise ValueError("Technical judgments need model knowledge or references")
+        if any(label not in labels for label in assessment.references):
+            raise ValueError("Reference outside evidence bundle")
+        if assessment.state == "scored" and not assessment.answer_evidence:
+            raise ValueError("Score needs a quote or an explicit omission")
+        for quote in assessment.answer_evidence:
+            if quote.kind == "omission":
+                if quote.start is not None or quote.end is not None or quote.quote:
+                    raise ValueError("Omission is not a fabricated quote")
+            elif (quote.start is None or quote.end is None or not 0 <= quote.start < quote.end <= len(body)
+                  or body[quote.start:quote.end] != quote.quote):
+                raise ValueError("Invalid Unicode answer quote")
+    if any(label not in labels for label in result.follow_up_references):
+        raise ValueError("Follow-up outside evidence bundle")
+    return result
 
 
 class ReportSuggestion(InputModel):

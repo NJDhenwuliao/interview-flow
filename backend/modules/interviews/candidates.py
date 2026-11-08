@@ -2,7 +2,7 @@
 from sqlalchemy import text
 
 from backend.core.errors import ApiError
-from backend.modules.library.service import EVIDENCE, QUESTION
+from backend.modules.library.service import filter_evidence, QUESTION
 from backend.modules.references.service import digest, reference_detail
 
 
@@ -10,8 +10,9 @@ def candidates(c, scope):
     f = scope.filters
     params = f.model_dump()
     params["search"] = "%" + f.search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-    conditions = ["e.question_origin=:origin"]
-    params["origin"] = f.origin or "directly_asked"
+    conditions = []
+    if f.origin:
+        conditions.append("e.question_origin=:origin")
     for name in ("company_id", "role_id", "employment", "recruitment"):
         if params[name] is not None:
             conditions.append(f"e.{name}=:{name}")
@@ -29,20 +30,18 @@ def candidates(c, scope):
         params["qid"] = scope.question_id
         qwhere += " AND q.id=:qid"
     if scope.question_ids:
-        for qid in scope.question_ids:
-            if not c.scalar(text("SELECT app.library_question_visible(:q)"), {"q": qid}):
-                raise ApiError(404, "QUESTION_UNAVAILABLE", "指定题目不可访问，请重新选择")
+        visible = c.scalar(text("SELECT count(*) FROM app.questions WHERE id=ANY(:ids)"), {"ids": scope.question_ids})
+        if visible != len(scope.question_ids):
+            raise ApiError(404, "QUESTION_UNAVAILABLE", "指定题目不可访问，请重新选择")
         params["qids"] = scope.question_ids
         qwhere += " AND q.id=ANY(:qids)"
-    rows = c.execute(text(f"""WITH evidence AS ({EVIDENCE}), matched AS
-      (SELECT * FROM evidence e WHERE {' AND '.join(conditions)})
+    rows = c.execute(text(f"""WITH evidence AS MATERIALIZED ({filter_evidence(f, classification=True)}), matched AS
+      (SELECT * FROM evidence e WHERE {' AND '.join(conditions) or 'true'})
       SELECT q.*,
         (SELECT jsonb_agg(to_jsonb(m) ORDER BY m.occurrence_id) FROM matched m WHERE m.question_id=q.id) AS sources
       FROM ({QUESTION}{qwhere}) q JOIN app.questions cq ON cq.id=q.id
       WHERE EXISTS(SELECT 1 FROM matched m WHERE m.question_id=q.id)
-      ORDER BY q.created_at DESC,q.id DESC LIMIT 201"""), params).mappings().all()
-    if len(rows) > 200:
-        raise ApiError(422, "SCOPE_TOO_LARGE", "当前范围超过200道题，请按岗位、公司或知识点缩小范围")
+      ORDER BY q.created_at DESC,q.id DESC LIMIT 200"""), params).mappings().all()
     # Freeze minimal identifiers, not entire source text or personal background.
     return [{"question_id": str(r["id"]), "question_version_id": str(r["question_version_id"]),
              "title": r["title"], "kind": r["question_kind"], "topics": r["topic_labels"],

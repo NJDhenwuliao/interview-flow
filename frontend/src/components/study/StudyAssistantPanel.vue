@@ -27,6 +27,22 @@ const question = ref(''), intent = ref<StudyIntent>('custom'), mode = ref<'groun
 const preview = ref<StudyPreview | null>(null), job = ref<StudyJob | null>(null)
 const streamingText = ref('')
 const reasoningSummary = ref('')
+const publicSummary = computed(() => {
+  const summary = reasoningSummary.value.trim()
+  if (!summary || /^[{\[]|^```/.test(summary) || /"(?:sections|body|status)"\s*:/.test(summary)
+    || (summary.length > 30 && streamingText.value.includes(summary))) return ''
+  return summary
+})
+function discussionTitle(value?: string) {
+  const characters = Array.from((value || '来源已不可用').replace(/\s+/g, ' ').trim())
+  return characters.slice(0, 28).join('') + (characters.length > 28 ? '…' : '')
+}
+function composerKey(event: KeyboardEvent) {
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
+    event.preventDefault()
+    void submitMessage()
+  }
+}
 const panelWidth = ref(Math.min(520, window.innerWidth - 40))
 let stopResize: (() => void) | undefined
 function resizePanel(event: PointerEvent) {
@@ -424,10 +440,10 @@ defineExpose({ open, openRecent, visible, panelWidth })
       <p v-if="notice" class="study-notice" role="status">{{ notice }}</p>
       <section v-if="historyOpen" class="study-history">
         <h3>这道题的讨论</h3><p v-if="!threads.length" class="study-muted">还没有讨论。选中题干或答案内容开始。</p>
-        <div v-for="t in threads" :key="t.id" class="history-row"><button :disabled="busy" @click="resume(t)">{{ t.selected_text || '来源已不可用' }}<small>{{ t.status === 'active' ? '讨论' : '历史 / 失效' }} · {{ t.last_sequence || 0 }}条消息</small></button><button class="icon-button" aria-label="删除讨论" :disabled="busy" @click="remove(t)"><Trash2 :size="15" /></button></div>
+        <div v-for="t in threads" :key="t.id" class="history-row"><button :disabled="busy" :title="t.selected_text" @click="resume(t)"><span class="discussion-title">{{ discussionTitle(t.selected_text) }}</span><small>{{ t.status === 'active' ? '讨论' : '历史 / 失效' }} · {{ t.last_sequence || 0 }}条消息</small></button><button class="icon-button" aria-label="删除讨论" :disabled="busy" @click="remove(t)"><Trash2 :size="15" /></button></div>
       </section>
       <template v-if="thread && !historyOpen">
-        <section class="study-context"><span class="study-eyebrow">本次讨论的内容</span><p>{{ thread.selected_text || '来源已不可用' }}</p><small v-if="!thread.can_continue">此讨论已只读，请重新选择新版内容。</small></section>
+        <section class="study-context"><span class="study-eyebrow">围绕这段内容提问</span><p>{{ thread.selected_text || '来源已不可用' }}</p><details v-if="thread.context_text && thread.context_text !== thread.selected_text"><summary>已带入附近语境</summary><pre>{{ thread.context_text }}</pre></details><small v-if="!thread.can_continue">此讨论已只读，请重新选择新版内容。</small></section>
         <div v-for="m in messages" :key="m.id" class="study-message" :class="m.role">
           <p v-if="m.role === 'user'" class="user-question">{{ m.body }}</p>
           <template v-else-if="m.result">
@@ -441,8 +457,8 @@ defineExpose({ open, openRecent, visible, panelWidth })
           </template>
         </div>
         <section v-if="job" class="study-job" role="status"><span :class="{ 'working-dot': activity }" /><strong>{{ studyJobLabels[job.status] || job.status }}</strong><p v-if="jobError" class="study-muted">{{ jobError }}</p><small v-if="job.usage.total_tokens != null">{{ job.usage.total_tokens }} tokens</small><button v-if="activity" :disabled="busy" @click="cancel">取消任务</button><button v-if="job.can_retry && missingReply" :disabled="busy" @click="retryDraft"><RotateCcw :size="13" /> 准备主动重试</button></section>
-        <details v-if="reasoningSummary" class="thinking-summary" open><summary>思考摘要</summary><MarkdownContent :source="reasoningSummary" /></details>
-        <section v-if="streamingText" class="study-stream" aria-live="polite"><span class="study-muted">正在生成…</span><MarkdownContent :source="streamingText" /></section>
+        <details v-if="publicSummary && !streamingText" class="thinking-summary"><summary>模型提供的推理摘要</summary><MarkdownContent :source="publicSummary" /></details>
+        <section v-if="streamingText" class="study-stream" aria-busy="true"><div class="reply-label"><Sparkles :size="14" /> AI 正在回答 <span class="stream-indicator">生成中</span></div><MarkdownContent :source="streamingText" /><span class="stream-caret" aria-hidden="true" /></section>
         <section v-if="noteMessage" class="study-note"><h3>整理自己的理解</h3><p class="study-muted">保留助手来源；删除讨论或撤回依据时，关联笔记也会失效。可稍后在笔记编辑中转为独立笔记。</p><textarea v-model="noteBody" rows="7" maxlength="8000" aria-label="助手笔记内容" :disabled="busy" /><div class="study-actions"><button :disabled="busy" @click="cancelNote">取消</button><button class="study-primary" :disabled="busy || !noteBody.trim()" @click="saveNote">保存笔记</button></div></section>
       </template>
     </div>
@@ -452,16 +468,18 @@ defineExpose({ open, openRecent, visible, panelWidth })
       <details class="reference-choice"><summary>{{ mode === 'grounded' ? '依据资料回答' : '通用解释 · 未核对' }} · {{ referenceIds.length }}份资料</summary><label><input v-model="mode" value="grounded" type="radio" :disabled="busy" /> 依据资料回答</label><label><input v-model="mode" value="general" type="radio" :disabled="busy" /> 通用解释（未由资料核对）</label>
         <template v-if="mode === 'grounded'"><div class="ref-search"><input v-model="refSearch" placeholder="查找参考资料" aria-label="查找参考资料" /><button :disabled="busy" @click="run(() => loadReferences())">搜索</button></div><label v-for="r in references" :key="r.id"><input v-model="referenceIds" type="checkbox" :value="r.id" :disabled="busy || (!referenceIds.includes(r.id) && referenceIds.length >= 10)" />{{ r.title }} · v{{ r.version_no }}</label><button v-if="refMore" :disabled="busy" @click="run(() => loadReferences(true))">更多资料</button></template>
       </details>
-      <textarea v-model="question" rows="3" maxlength="1200" :placeholder="intent === 'compare' ? '填写比较对象，以及想了解的差异…' : '关于这段内容，你想进一步了解什么？'" aria-label="学习提问" :disabled="busy || !!pending || (missingReply && !job?.can_retry)" @keydown="e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !e.isComposing) { e.preventDefault(); submitMessage() } }" />
+      <textarea v-model="question" rows="3" maxlength="1200" :placeholder="intent === 'compare' ? '填写比较对象，以及想了解的差异…' : '关于这段内容，你想进一步了解什么？'" aria-label="学习提问" :disabled="busy || !!pending || (missingReply && !job?.can_retry)" @keydown="composerKey" />
       <section v-if="preview" class="send-preview"><details><summary>本次发送内容 · {{ preview.model_name }}</summary><strong>{{ preview.title }}</strong><pre>{{ preview.context_text }}</pre><p>{{ preview.question }}</p><p>同题历史 {{ preview.history.length }} 条，参考片段 {{ preview.evidence.length }} 个</p><details v-for="e in preview.evidence" :key="e.label"><summary>[{{ e.label }}] {{ e.title }}</summary><pre>{{ e.body }}</pre></details><details v-if="preview.history.length"><summary>查看发送的历史</summary><pre v-for="(h, i) in preview.history" :key="i">{{ h.role }}：{{ h.content }}</pre></details></details>
         <p v-if="!preview.can_send" class="study-error">未检索到相关资料。补充资料，或主动选择通用解释。</p>
         <p v-else class="study-muted">点击发送，将使用上述模型处理本次内容。</p>
       </section>
-      <div class="composer-actions"><button class="preview-button" :disabled="busy || !canPrepare" @click="prepare">查看发送内容（可选）</button><span>Ctrl / ⌘ + Enter</span><button class="study-primary" :disabled="busy || !canPrepare || (!!preview && !preview.can_send)" @click="submitMessage"><Send :size="14" />{{ busy ? '处理中…' : missingReply ? '重试' : '发送' }}</button></div>
+      <div class="composer-actions"><button class="preview-button" :disabled="busy || !canPrepare" @click="prepare">查看发送内容（可选）</button><span>Enter 发送 · Shift + Enter 换行</span><button class="study-primary" :disabled="busy || !canPrepare || (!!preview && !preview.can_send)" @click="submitMessage"><Send :size="14" />{{ busy ? '处理中…' : missingReply ? '重试' : '发送' }}</button></div>
     </footer>
   </aside>
 </template>
 <style scoped>
+.discussion-title{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.history-row>button:first-child{min-width:0;flex:1;text-align:left}.study-context pre{font:inherit;white-space:pre-wrap;line-height:1.7;max-height:180px;overflow:auto}.study-context summary{font-size:12px;color:#537d6a;cursor:pointer}.study-stream{background:linear-gradient(145deg,#f5faf7,#fff);border:1px solid #dfece5;border-radius:14px;padding:18px 20px;margin:16px 0}.stream-caret{display:inline-block;width:6px;height:16px;background:#348b6e;border-radius:3px;animation:stream-blink 1s ease-in-out infinite}.stream-indicator{color:#659280}@keyframes stream-blink{50%{opacity:.2}}@media(prefers-reduced-motion:reduce){.stream-caret{animation:none}}
+
 .study-assistant{position:fixed;right:24px;top:88px;bottom:24px;width:var(--assistant-width,520px);max-width:calc(100vw - 40px);background:#fff;border:1px solid #dde7e2;border-radius:18px;box-shadow:0 16px 60px #183b3012;z-index:45;display:flex;flex-direction:column;overflow:hidden;outline:none;color:#293b37}.resize-handle{position:absolute;left:0;top:0;bottom:0;width:9px;cursor:ew-resize;touch-action:none;z-index:2}.resize-handle:hover,.resize-handle:focus-visible{background:#8bb9a655;outline:none}.preview-button{border:0;background:transparent;color:#57766b;font-size:11px;padding:4px}.thinking-summary{color:#6a7d73;font-size:13px;padding:12px;border:1px solid #e3ece6;border-radius:10px}
 .study-header{display:flex;align-items:center;gap:12px;padding:20px 22px;border-bottom:1px solid #edf1ee}.study-header h2{font-size:17px;font-weight:650}.study-header span{font-size:12px;color:#657b71}.assistant-mark{display:grid;place-items:center;background:#eaf5ef;color:#087f70;width:38px;height:38px;border-radius:12px}.icon-button{display:grid;place-items:center;border:0;background:transparent;padding:7px;border-radius:8px}.study-header .icon-button{margin-left:auto}
 .study-navigation{display:flex;justify-content:space-between;align-items:center;padding:10px 22px;color:#698075;font-size:12px}.study-navigation button{display:flex;gap:7px;align-items:center;border:0;background:transparent;color:#087f70}.study-scroll{flex:1;overflow:auto;padding:8px 22px 20px;min-height:100px}.study-context{background:#f4f8f5;border-left:3px solid #9fcaba;padding:14px 16px;border-radius:4px 10px 10px 4px;margin-bottom:20px}.study-context p{white-space:pre-wrap;font-size:14px;max-height:130px;overflow:auto}.study-eyebrow{display:block;font-size:11px;color:#647d6e;margin-bottom:8px}

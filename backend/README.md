@@ -1,6 +1,8 @@
 # InterviewFlow：启动与验收
 
-更新：2026-11-04。代码与本机5432业务库均为 **0026_general_answers**。0026可选资料答案与题库训练已在隔离验证、备份核验后部署，93表原列内容摘要及RLS/窄权限检查通过。按原配置启动API和三个Worker即可，无需重跑补迁移脚本；本轮未重启服务或调用模型。详见[第12轮交接](../docs/iteration-12-question-bank-training.md)及根目录 `codex.md`。原密码和主密钥保持不变。
+更新：2026-11-06。代码与本机5432业务库均为 **0031_resume_asset_retention**（96张app表）。十分制训练辅导、个人信息/简历提取及深度答案已编码并迁移；原93表数据摘要及RLS/窄权限核验通过。按原配置重启API和三个Worker、刷新前端即可；个人背景在创建新训练时冻结。未调用真实模型或改密码/主密钥。详见[第16轮交接](../docs/iteration-16-training-coaching-and-profile.md)。
+
+第15轮继续修复公司筛选超时、答案6000输出上限与Word入口，并接入浏览器语音转写。本轮没有schema变更或业务写入，版本保持0028；重启API/答案Worker、刷新前端即可。真实模型与麦克风由用户验收，详见[第15轮交接](../docs/iteration-15-filter-answer-and-voice.md)。
 
 历史部署：2026-10-16业务库备份后升级至0023；2026-10-29再备份并升级至0025，仍93张app表。以下旧章节保留各历史版本的说明。
 
@@ -147,7 +149,7 @@ try {
 }
 ```
 
-本节最初对应0007；当前代码与本机业务库均为 `0026_general_answers`。后续执行新迁移前必须先按当前数据库指南完成备份和隔离验证。`interviewflow_app` 已启用则不用再次配置；之后只使用原来的APP_DB_PASSWORD。Worker密码由你设置，不会写入文件。角色已启用后只有明确更换密码才加 `--rotate`。
+本节最初对应0007；当前代码与本机业务库均为 `0031_resume_asset_retention`。后续执行新迁移前必须先按当前数据库指南完成备份和隔离验证。`interviewflow_app` 已启用则不用再次配置；之后只使用原来的APP_DB_PASSWORD。Worker密码由你设置，不会写入文件。角色已启用后只有明确更换密码才加 `--rotate`。
 
 ### 加密主密钥：生成一次，API 与 Worker 共用
 
@@ -223,7 +225,7 @@ try {
 }
 ```
 
-本节为0009题库版本历史说明。历史部署时曾升级至 `0023_openai_ocr`；当前代码与本机业务库head均为 `0026_general_answers`。后续迁移按数据库指南先备份、隔离验证；若尚未完成0007所需Worker角色/主密钥配置，仍需先完成第8节相应部分；不要通过跳过迁移、切换postgres运行API或放宽表权限绕开报错。
+本节为0009题库版本历史说明。历史部署时曾升级至 `0023_openai_ocr`；当前代码与本机业务库head均为 `0031_resume_asset_retention`。后续迁移按数据库指南先备份、隔离验证；若尚未完成0007所需Worker角色/主密钥配置，仍需先完成第8节相应部分；不要通过跳过迁移、切换postgres运行API或放宽表权限绕开报错。
 
 新增操作：
 
@@ -288,7 +290,7 @@ backend/.venv/Scripts/python -m backend.evaluation.answers --self-check --split 
 
 ## 11. 外部 Embedding 与固定预览：原 4B 验收流程
 
-4B新增0013—0015、6张表，0016升级配置，当时55张app表；当前图片、面试、学习与助手增量后共93张。新环境升级时先停止API及所有Worker，备份需要保留的数据，再执行经验证的前向迁移。代码 `upgrade head` / 隔离库 `current` 升级并验证后应显示 `0026_general_answers`；本机5432已于2026-11-04备份核验后升级至0026。**不要直接运行迁移env.py或服务模块文件**。本机备份、审计和启动边界见[本机配置](../docs/local-runtime-setup.md)。
+4B新增0013—0015、6张表，0016升级配置，当时55张app表；当前图片、面试、学习与助手增量后共93张。新环境升级时先停止API及所有Worker，备份需要保留的数据，再执行经验证的前向迁移。代码 `upgrade head` / 隔离库 `current` 升级并验证后应显示 `0031_resume_asset_retention`；本机5432已于2026-11-06备份核验后升级至0031。**不要直接运行迁移env.py或服务模块文件**。本机备份、审计和启动边界见[本机配置](../docs/local-runtime-setup.md)。
 
 无需安装torch、GPU运行时或本地Embedding模型，没有新增依赖。复用原持久 `MODEL_ENCRYPTION_KEY`，不重新生成；API、抽取/答案/检索Worker使用同一个主密钥。Embedding API Key通过登录后的“模型与密钥”页输入，后端加密保存，不写代码、环境示例或浏览器长期存储。与DeepSeek聊天密钥分别配置。
 

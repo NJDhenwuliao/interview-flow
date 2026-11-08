@@ -7,7 +7,7 @@ from backend.modules.references.schemas import PreviewInput
 from backend.core.schemas import InputModel
 from backend.core.schemas import PaidConsent
 
-PROMPT_VERSION = "answer_v1"
+PROMPT_VERSION = "answer_v4"
 
 
 class AnswerCreate(PreviewInput, PaidConsent):
@@ -18,6 +18,21 @@ class AnswerCreate(PreviewInput, PaidConsent):
 class GeneralAnswerCreate(PaidConsent):
     question_version_id: UUID
     mode: Literal["general"] = "general"
+
+
+class BatchAnswerItem(InputModel):
+    question_id: UUID
+    question_version_id: UUID
+
+
+class BatchAnswerCreate(PaidConsent):
+    items: list[BatchAnswerItem] = Field(min_length=1, max_length=20)
+
+    @model_validator(mode="after")
+    def distinct_questions(self):
+        if len({item.question_id for item in self.items}) != len(self.items):
+            raise ValueError("Duplicate questions")
+        return self
 
 
 class AnswerSection(InputModel):

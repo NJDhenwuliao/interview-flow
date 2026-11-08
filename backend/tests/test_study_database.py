@@ -24,6 +24,29 @@ RESULT = {"status": "answered", "mode": "grounded", "sections": [
 
 @unittest.skipUnless(os.getenv("INTERVIEWFLOW_DB_TEST") == "1", "Opt-in isolated PostgreSQL")
 class StudyDatabaseTests(unittest.TestCase):
+    def test_selection_retains_paragraph_and_pins_version(self):
+        self.setup_study(answer=True)
+        source = self.answer['sections'][0]
+        whole = source['body']
+        focus = whole[2:5]
+        q = self.library.detail(self.ta,self.qid,include_sources=False)
+        anchor = StudyAnchor(question_id=self.qid,question_version_id=q['question_version_id'],
+            anchor_kind='answer_section',answer_version_id=self.answer['id'],answer_section_id=source['id'],
+            start_cp=2,end_cp=5,selected_text=focus)
+        thread = self.study.create(self.ta,anchor,uuid4())['thread']
+        self.assertEqual(thread['selected_text'],focus)
+        self.assertIn(whole,thread['context_text'])
+        self.assertIn(source['title'],thread['context_text'])
+        with self.assertRaises(ApiError) as denied:
+            self.study.thread(self.tb,thread['id'])
+        self.assertEqual(denied.exception.status,404)
+        with self.c.begin_nested():
+            self.c.execute(text('SET LOCAL ROLE interviewflow_auth_executor'))
+            window=self.c.scalar(text('SELECT app.study_context_window(:body,:first,:last)'),
+                {'body':'无关上一段\n\nAAA😀关键词BBB\n\n无关下一段','first':len('无关上一段\n\nAAA😀'),'last':len('无关上一段\n\nAAA😀关键词')})
+            self.assertEqual(window,'AAA😀关键词BBB')
+            self.c.execute(text('RESET ROLE'))
+
     setUp = fixture.AnswerDatabaseTests.setUp
     published = fixture.AnswerDatabaseTests.published
     create = fixture.AnswerDatabaseTests.create

@@ -194,7 +194,13 @@ onBeforeUnmount(() => { active = false; window.removeEventListener('beforeunload
         <article v-for="source in detail.sources" :key="source.occurrence_id" class="detail-panel">
           <div class="tag-row"><span class="tag">{{ origins[source.question_origin] }}</span><span class="tag">{{ source.is_demo ? '演示材料' : '非演示材料' }}</span></div>
           <h3>{{ source.source_title }}</h3><span class="tag" :class="{ orange: source.review_origin === 'automatic' }">{{ source.review_origin === 'automatic' ? 'AI 自动整理 · 未经人工核对' : '已人工核对' }}</span><p>原始提问：{{ source.raw_question }}</p><blockquote>{{ source.evidence }}</blockquote>
-          <a v-if="source.asset_id" :href="imageUrl(source.asset_id)" target="_blank" rel="noopener">查看证据原图{{ source.page_no ? ` · 第${source.page_no}张` : '' }}</a>
+          <div v-if="source.images?.length || source.asset_id" class="source-images" aria-label="面经原图">
+            <a v-for="img in source.images?.length ? source.images : [{ asset_id: source.asset_id!, ordinal: (source.page_no || 1)-1 }]"
+              :key="img.asset_id" :href="imageUrl(img.asset_id, true)" target="_blank" rel="noopener">
+              <img :src="imageUrl(img.asset_id)" :alt="`面经原图 · 第${img.ordinal+1}张`" loading="lazy" />
+              <span>第{{ img.ordinal+1 }}张 · 点击查看原图{{ img.asset_id === source.asset_id ? ' · 本题证据' : '' }}</span>
+            </a>
+          </div>
           <p class="muted">原始公司：{{ source.company_raw || '未知' }} · 原始岗位：{{ source.role_raw || '未知' }}</p>
           <div class="tag-row"><span class="tag">{{ source.company || '公司未分类' }}</span><span class="tag">{{ source.role || '岗位未分类' }}</span><span class="tag">{{ employments[source.employment] }}</span><span class="tag">{{ recruitments[source.recruitment] }}</span></div>
           <details><summary>核对原文分类与证据</summary><pre>{{ JSON.stringify(source.raw_fields, null, 2) }}</pre></details>
@@ -230,6 +236,7 @@ onBeforeUnmount(() => { active = false; window.removeEventListener('beforeunload
   </div>
 </template>
 <style scoped>
+.source-images{display:flex;gap:14px;overflow-x:auto;padding:8px 0 16px}.source-images a{flex:0 0 auto;display:grid;gap:8px;font-size:12px;color:var(--primary)}.source-images img{display:block;max-width:min(520px,72vw);height:280px;object-fit:contain;object-position:left;border:1px solid var(--line);border-radius:8px;background:#f5f7f6}
 .back-link { display: inline-block; margin-bottom: 24px; }.page-title h1 { overflow-wrap: anywhere; }.detail-panel { padding: 24px; background: white; border: 1px solid var(--line); border-radius: 12px; margin: 20px 0; }fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }.field { margin: 16px 0; }.two-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .reading-workspace{max-width:1200px;margin:auto}.question-reading-card{padding:28px 30px;background:#fff;border:1px solid #e0e8e3;border-radius:16px;margin-top:22px;font-size:20px;font-weight:600}.question-reading-heading{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px}.question-ask{border:1px solid #d1e4d9;background:#f2f8f4;color:#087f70;padding:8px 13px;border-radius:8px;font-size:13px}.reading-hint{font-size:12px;color:#6c8075;font-weight:400;margin-top:20px}.source-management{margin-top:28px;border-top:1px solid #e0e8e3;padding-top:12px}.source-management>summary{font-size:15px;font-weight:600}.source-management small{font-size:12px;color:#698075;margin-left:10px;font-weight:400}
 @media(min-width:1400px){.reading-workspace.assistant-open{margin-right:var(--assistant-space,568px);max-width:900px}}

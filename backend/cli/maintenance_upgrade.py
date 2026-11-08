@@ -101,12 +101,21 @@ def main():
     parser.add_argument("--output", default=".local-backups", help="Workspace-relative archive directory")
     parser.add_argument("--disconnect-idle-pgadmin-pid", type=int,
                         help="Disconnect only this pgAdmin PID if idle with no open transaction")
+    parser.add_argument("--disconnect-idle-pgadmin", action='store_true',
+                        help="Explicitly disconnect idle same-user pgAdmin clients with no open transactions")
     args = parser.parse_args()
     if args.disconnect_idle_pgadmin_pid is not None and args.disconnect_idle_pgadmin_pid <= 0:
         parser.error("pgAdmin PID must be positive")
     url = database_url()
     tools = Path(args.pg_bin).resolve()
     engine = create_engine(url, hide_parameters=True, poolclass=NullPool)
+    if args.disconnect_idle_pgadmin:
+        with engine.connect() as c:
+            ids=list(c.scalars(text("""SELECT pid FROM pg_stat_activity WHERE datname=current_database()
+              AND pid<>pg_backend_pid() AND usename=current_user AND application_name LIKE 'pgAdmin 4%'
+              AND backend_type='client backend' AND state='idle' AND xact_start IS NULL""")))
+        for pid in ids:
+            disconnect_idle_pgadmin(engine,pid)
     if args.disconnect_idle_pgadmin_pid:
         disconnect_idle_pgadmin(engine, args.disconnect_idle_pgadmin_pid)
     require_exclusive_database(engine)

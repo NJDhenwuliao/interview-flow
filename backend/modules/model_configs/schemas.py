@@ -8,6 +8,10 @@ from backend.core.schemas import InputModel
 from backend.infrastructure.models.openai_compatible import BaseURL
 
 
+class DefaultSelection(InputModel):
+    row_version: int = Field(ge=1)
+
+
 class ModelInput(InputModel):
     purpose: Literal["chat", "vision", "answer"] = "chat"
     recognition_mode: Literal["multimodal", "openai_ocr", "paddleocr", "mistral_ocr"] = "multimodal"

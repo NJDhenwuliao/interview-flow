@@ -1,14 +1,18 @@
 # 本机实机测试：运行前配置
 
-更新：2026-11-04。代码和本机业务库head均为 **0026_general_answers**（93张app表）。0026已完成隔离验证、备份完整解码、业务升级及重复upgrade，原93表原列摘要一致、RLS/窄权限核验通过。本轮未重启API/Worker或调用模型，用户可按原配置启动，无需重跑补迁移脚本。数据库运行密码和模型加密主密钥保持原值。
+更新：2026-11-06。代码及业务库head均为 **0031_resume_asset_retention**（96张app表）。已备份完整解码、业务0028→0030→0031和重复upgrade，原93表原列摘要/RLS/窄权限核验通过；原密码/主密钥不变。API/三个Worker未重启，按原配置启动并刷新前端；个人信息先保存再建新训练，详见[第16轮交接](iteration-16-training-coaching-and-profile.md)。
 
-2026-10-12目录重构后，`backend.main:app` 和三个原Worker模块名继续兼容，原PyCharm配置可以直接重启使用。实现改为 `core/`、`infrastructure/`、`modules/`、`workers/` 和 `cli/`，详情见 [后端目录说明](backend-structure.md)。本轮未连接用户数据库，也未修改密码、主密钥或上传文件位置。
+2026-10-12目录重构后，`backend.main:app` 和三个原Worker模块名继续兼容，原PyCharm配置可以直接重启使用。实现改为 `core/`、`infrastructure/`、`modules/`、`workers/` 和 `cli/`，详情见 [后端目录说明](backend-structure.md)。第15轮仅只读业务诊断，未改业务数据、密码、主密钥或上传位置；新增浏览器语音输入，修复答案截断与筛选超时，无新迁移。重启API/答案Worker并刷新前端，见[第15轮交接](iteration-15-filter-answer-and-voice.md)。
 
 ## 1. 本次已完成的数据库操作
 
 - 数据库：`127.0.0.1:5432 / InterviewFlow`，PostgreSQL 18.3。
+- 2026-11-06第16轮最终head为0031；最新备份`.local-backups/InterviewFlow-before-0031-20261106-142514.dump`，完整解码、96表原列摘要/RLS核验通过；兼容简历图片保留，详见第16轮文档。
+- 2026-11-06第16轮0030前备份`.local-backups/InterviewFlow-before-0030-20261106-141831.dump`，SHA与详细审计见第16轮文档；用户停API/Worker后仅断开PID55564无事务pgAdmin，业务0028→0030→0031及重复升级通过，原93表数据不变。
+- 2026-11-05第14轮最新归档`.local-backups/InterviewFlow-before-0028-20261105-172516.dump`；完整解码、0027→0028及重复upgrade、93表原列审计/RLS通过。只断开PID2716无事务pgAdmin空闲连接，无模型调用。SHA及完整交接见第14轮文档。
+- 2026-11-05经隔离9项SQL验证，用户停止Worker并授权断开pgAdmin无事务空闲连接，实际断开PID70352后完成业务0026→0027及重复upgrade；93表原列摘要、RLS与窄权限核验通过。最新归档`.local-backups/InterviewFlow-before-0027-20261105-161154.dump`，SHA-256 `018863affced8b141f87546a1043f6ca0defd274a6e2e11b234fcf976144c1a3`，同前缀无密码角色备份与前后审计保留，完整解码通过、未另恢复演练。无业务夹具/模型调用，密码/主密钥不变。
 - 2026-11-04隔离6项SQL验证通过后，用户审批并在本机窗口输入管理员密码；只断开PID57980的pgAdmin无事务空闲连接，完成业务0025→0026及重复upgrade。93表原有列行数/摘要一致、全部ENABLE/FORCE RLS、0未验证约束，Worker窄权限核验通过。没有写入业务测试夹具、调用模型或更改密码/主密钥。
-- 最新归档：`.local-backups/InterviewFlow-before-0026-20261104-195105.dump`，SHA-256 `436623e5e9044729fefefc77bb025b03bbc4f5312b6e023a3299d9d09364981a`；同前缀无密码角色备份和前后审计JSON保留，完整解码通过，未另做恢复演练。
+- 0026历史归档：`.local-backups/InterviewFlow-before-0026-20261104-195105.dump`，SHA-256 `436623e5e9044729fefefc77bb025b03bbc4f5312b6e023a3299d9d09364981a`；同前缀无密码角色备份和前后审计JSON保留，完整解码通过，未另做恢复演练。
 - 2026-10-29先确认无其他数据库连接，备份并完整解码核验，然后完成0023→0025及重复upgrade。业务库审计显示93表原有列的行数与内容摘要一致，全部ENABLE/FORCE RLS，未验证约束为0；Worker没有模型凭据表及学习正文表直接SELECT，学习窄任务函数权限保留。没有写入业务测试夹具或调用供应商。
 - 0025历史用户库归档：`.local-backups/InterviewFlow-before-0025-20261029-231744.dump`，SHA-256 `bee62364b39405e6fe84a3c19309c239257bbac800ec9e0572c08d6e3d3e347b`；同前缀`-roles.sql.backup`不含角色密码，`-audit-before.json`与`-audit-after.json`保存逐表审计。完整解码通过，未恢复演练；未修改运行密码或模型主密钥。
 - 2026-10-16先备份/完整解码核验，完成0022→0023_openai_ocr和重复升级，原93表原列行数/内容指纹一致、全部ENABLE/FORCE RLS、0未验证约束。原API/Worker受限账号检查通过，迁移后已使用原本机环境恢复API和三个Worker，/health/live、/health/ready均200，数据库/Redis正常。没有向用户库写入测试夹具或主动调用供应商。

@@ -48,7 +48,7 @@ function closeEditor() {
   editing.value=undefined
   return true
 }
-function filter() { if(!closeEditor())return;applied.value={...filters};page.value=1;selected.value=[];void load() }
+function filter() { if(!closeEditor())return;selected.value=[];applied.value={...filters};page.value=1;selected.value=[];void load() }
 function chooseTab(value:string) {
   if(value===tab.value||!closeEditor())return
   tab.value=value
@@ -58,7 +58,7 @@ function changePage(delta:number) {
   page.value+=delta
   void load()
 }
-function select(id:string) { if(selected.value.includes(id))selected.value=selected.value.filter(q=>q!==id); else if(selected.value.length<10)selected.value.push(id) }
+function select(id:string) { if(selected.value.includes(id))selected.value=selected.value.filter(q=>q!==id); else if(selected.value.length<200)selected.value.push(id) }
 async function action(t:ReviewTask,kind:string) {
   if(kind==='cancel' && !confirm('取消当前复习任务？学习历史会保留。'))return
   const body={row_version:t.row_version,...(kind==='configure'?{auto_continue:!t.auto_continue}:{})}
@@ -79,6 +79,16 @@ async function remove(x:typeof unavailable.value[number]) {
   const r=await run(['remove',x],key=>learningApi.write(`/unavailable/${x.kind}/${x.id}/remove`,{row_version:x.row_version},key))
   if(r)await load()
 }
+function itemQuestionId(item: typeof columns.value[number]) { return 'question_id' in item ? item.question_id : item.id }
+function selectPage() { selected.value = [...new Set([...selected.value,...columns.value.map(itemQuestionId)])].slice(0,200) }
+async function selectAll() {
+  if (loading.value) return
+  const g=generation, selectedTab=tab.value, selectedView=view.value
+  loading.value = true
+  try { const result = await learningApi.selection(applied.value,selectedTab,selectedView); if(active&&g===generation){selected.value=result.ids; if(result.has_more)error.value='已选择前200道题，可收窄筛选后再选择'} }
+  catch(e) { if(active&&g===generation)error.value=e instanceof Error?e.message:'选择失败' }
+  finally { if(active&&g===generation)loading.value=false }
+}
 function practice() { void router.push({path:'/training/new',query:{question_ids:selected.value.join(','),...libraryQuery(applied.value)}}) }
 </script>
 <template><div class="page learning-center">
@@ -87,11 +97,11 @@ function practice() { void router.push({path:'/training/new',query:{question_ids
   <nav class="learning-tabs" aria-label="学习分类"><button v-for="(label,key) in {reviews:'复习计划',favorites:'我的收藏',notes:'学习笔记',events:'学习记录'}" :key="key" :class="{selected:tab===key}" @click="chooseTab(key)">{{label}}</button></nav>
   <form v-if="tab!=='events'" class="learning-filters" @submit.prevent="filter"><input v-model="filters.search" aria-label="搜索题目" placeholder="搜索题目 / 笔记关联题名" maxlength="120" /><select v-model="filters.company_id" aria-label="公司"><option value="">全部公司</option><option v-for="t in terms.filter(t=>t.kind==='company')" :key="t.id" :value="t.id">{{t.name}}</option></select><select v-model="filters.role_id" aria-label="岗位"><option value="">全部岗位</option><option v-for="t in terms.filter(t=>t.kind==='role')" :key="t.id" :value="t.id">{{t.name}}</option></select><select v-model="filters.kind" aria-label="题型"><option value="">全部题型</option><option v-for="(v,k) in kinds" :key="k" :value="k">{{v}}</option></select><input v-model="filters.topic" aria-label="知识点" placeholder="完整知识点标签" maxlength="60" /><select v-model="filters.employment" aria-label="用工"><option value="">全部用工</option><option v-for="(v,k) in employments" :key="k" :value="k">{{v}}</option></select><select v-model="filters.recruitment" aria-label="招聘"><option value="">全部招聘</option><option v-for="(v,k) in recruitments" :key="k" :value="k">{{v}}</option></select><button class="button secondary">应用筛选</button></form>
   <div v-if="tab==='reviews'" class="learning-tabs secondary-tabs"><button v-for="(label,key) in {due:'立即可复习',today:'今天稍后',future:'未来',paused:'已暂停',blocked:'需要处理'}" :key="key" :class="{selected:view===key}" @click="view=key">{{label}}</button></div>
-  <div v-if="tab==='reviews'||tab==='favorites'" class="selection-bar"><span>已选 {{selected.length}} / 10 道</span><button class="button primary" :disabled="!selected.length || loading" @click="practice">针对所选题练习</button></div>
+  <div v-if="tab==='reviews'||tab==='favorites'" class="selection-bar"><span>已选 {{selected.length}} 道</span><button class="button secondary" :disabled="loading" @click="selectPage">全选本页</button><button class="button secondary" :disabled="loading" @click="selectAll">全选筛选结果</button><button class="button secondary" :disabled="!selected.length" @click="selected=[]">清空选择</button><button class="button primary" :disabled="!selected.length || loading" @click="practice">用所选题创建训练</button></div>
   <p v-if="loadError||error" class="error-text" role="alert">{{loadError||error}} <button class="button secondary" @click="load">刷新</button></p><p v-if="loading" role="status">正在读取学习记录…</p>
   <template v-else>
     <article v-for="item in (tab==='reviews'||tab==='favorites'?columns:[])" :key="item.id" class="learning-card">
-      <div class="card-heading"><input type="checkbox" :checked="selected.includes('question_id' in item?item.question_id:item.id)" :disabled="selected.length>=10&&!selected.includes('question_id' in item?item.question_id:item.id)" :aria-label="'选择 '+item.title" @change="select('question_id' in item?item.question_id:item.id)" /><RouterLink :to="'/explore/questions/'+('question_id' in item?item.question_id:item.id)"><h2>{{item.title}}</h2></RouterLink></div>
+      <div class="card-heading"><input type="checkbox" :checked="selected.includes('question_id' in item?item.question_id:item.id)" :disabled="selected.length>=200&&!selected.includes('question_id' in item?item.question_id:item.id)" :aria-label="'选择 '+item.title" @change="select('question_id' in item?item.question_id:item.id)" /><RouterLink :to="'/explore/questions/'+('question_id' in item?item.question_id:item.id)"><h2>{{item.title}}</h2></RouterLink></div>
       <div v-if="'due_at' in item" class="task-meta"><span>{{learningDate(item.due_at)}}</span><span>{{item.status==='paused'?'已暂停':'待复习'}}</span><span>{{item.auto_continue?'完成后继续排期':'本轮结束后停止'}}</span><span>{{item.origin==='manual'?'手动加入':item.origin==='spaced_review'?'规则排期':'训练复盘'}}</span></div>
       <p v-if="'due_at' in item" class="muted">{{masteryLabels[item.self_assessment||'unstudied']}} <template v-if="item.last_recall_grade">· 上次：{{gradeLabels[item.last_recall_grade]}}</template></p>
       <div v-if="'due_at' in item" class="card-actions"><template v-if="item.needs_reconfirmation"><span class="notice">题目已改版，需确认后开始</span><button class="button primary" @click="scheduling={task:item,action:'rebase'}">按新版重新安排</button></template><button v-else-if="item.status==='pending'" class="button primary" :disabled="busy" @click="start(item)">开始复习</button><button v-if="item.status==='paused'" class="button secondary" @click="scheduling={task:item,action:'resume'}">恢复</button><button v-else class="button secondary" :disabled="busy" @click="action(item,'pause')">暂停</button><button class="button secondary" @click="scheduling={task:item,action:'reschedule'}">改期</button><button class="button secondary" :disabled="busy" @click="action(item,'configure')">{{item.auto_continue?'关闭续排':'开启续排'}}</button><button class="button secondary" :disabled="busy" @click="action(item,'cancel')">移除</button></div>

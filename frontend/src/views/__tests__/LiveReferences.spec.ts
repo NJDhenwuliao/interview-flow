@@ -5,7 +5,7 @@ import LiveReferencesView from '../LiveReferencesView.vue'
 import { answerApi } from '@/services/answerApi'
 
 vi.mock('@/services/answerApi', () => ({ answerApi: {
-  references: vi.fn(), reference: vi.fn(), versions: vi.fn(), chunks: vi.fn(), saveReference: vi.fn(),
+  references: vi.fn(), reference: vi.fn(), versions: vi.fn(), chunks: vi.fn(), saveReference: vi.fn(), importWord: vi.fn(),
 } }))
 vi.mock('@/services/retrievalApi', () => ({ retrievalApi: {
   configs: vi.fn().mockResolvedValue([]),
@@ -26,6 +26,21 @@ async function render() {
   return { wrapper, router }
 }
 describe('technical reference drafts', () => {
+  it('imports Word into an editable draft without requiring metadata fields', async () => {
+    const { wrapper } = await render()
+    expect(wrapper.findAll('button').some(b => b.text() === '导入 Word 文档（.docx）')).toBe(true)
+    vi.mocked(answerApi.importWord).mockResolvedValue({ raw_text: 'Word正文', content_format: 'plain', notice: '请核对后保存' })
+    const file = new File(['stub'], '事务.docx')
+    const input = wrapper.find('input[type=file]')
+    Object.defineProperty(input.element, 'files', { configurable: true, value: [file] })
+    await input.trigger('change'); await flushPromises()
+    expect(answerApi.importWord).toHaveBeenCalledWith(file)
+    expect(wrapper.find('textarea').element.value).toBe('Word正文')
+    expect(wrapper.find('.reference-form').text()).not.toContain('授权说明')
+    expect(wrapper.find('.reference-form').text()).not.toContain('技术名称')
+    expect(answerApi.saveReference).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
   it('locks editing and saving while reading a local UTF-8 file', async () => {
     const { wrapper } = await render()
     let finish!: (buffer: ArrayBuffer) => void

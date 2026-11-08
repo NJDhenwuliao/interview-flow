@@ -47,6 +47,13 @@ export const answerJobLabels: Record<AnswerJob['status'], string> = {
   failed: '生成失败', cancelled: '已取消', invalidated: '输入已失效',
 }
 export const answerApi = {
+  importWord: (file: File) => {
+    const body = new FormData(); body.append('file', file)
+    return request<{ raw_text: string; content_format: 'plain'; notice: string }>('/references/import-word', { method: 'POST', body })
+  },
+  generateBatch: (items: { question_id: string; question_version_id: string }[], key: string) =>
+    request<{ items: { question_id: string; job_id?: string; status: string; message?: string; error_code?: string }[] }>('/answer-jobs/batch', { method:'POST', key, body:{items,consent:true}, timeoutMs:60000 }),
+  jobsStatus: (ids:string[]) => request<{items:AnswerJob[]}>(`/answer-jobs/status?${new URLSearchParams(ids.map(id=>['ids',id]))}`),
   references: (page = 1, search = '') => request<Page<ReferenceSummary>>(`/references?${new URLSearchParams({ page: String(page), search })}`),
   reference: (id: string) => request<Reference>(`/references/${id}`),
   saveReference: (body: ReferenceInput & { row_version?: number }, key: string, id?: string) =>
@@ -67,7 +74,7 @@ export const answerApi = {
   answer: (id: string) => request<Answer>(`/answers/${id}`),
   revise: (answer: Answer, result: AnswerResult, reason: string, key: string) =>
     request<Answer>(`/answers/${answer.id}/revisions`, { method: 'POST', body: { row_version: answer.row_version, result, reason }, key }),
-  action: (answer: Answer, action: 'adopt' | 'withdraw') => request<{ status: string }>(`/answers/${answer.id}/${action}`, {
+  action: (answer: Answer, action: 'adopt' | 'withdraw') => request<{ status: string; answer?: Answer | null }>(`/answers/${answer.id}/${action}`, {
     method: 'POST', body: { row_version: answer.row_version },
   }),
 }

@@ -36,6 +36,6 @@ class LearningRulesTests(unittest.TestCase):
         for body in ("", " ", "x\0x"):
             with self.assertRaises(ValidationError): NoteCreate(question_id=v,question_version_id=v,body=body)
         with self.assertRaises(ValidationError): ReviewComplete(row_version=1,task_row_version=1,recall_grade="independent")
-        for ids in ([],[v,v],[uuid4() for _ in range(11)]):
+        for ids in ([],[v,v],[uuid4() for _ in range(201)]):
             with self.assertRaises(ValidationError): InterviewScope(question_ids=ids)
         with self.assertRaises(ValidationError): InterviewScope(question_id=v,question_ids=[v])

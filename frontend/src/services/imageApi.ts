@@ -9,7 +9,7 @@ export interface ImageImport {
   extraction_status: string | null; review_origin: string | null; error_code: string | null
   warnings: string[]; created_at: string; items?: ImageItem[]
 }
-export const imageUrl = (id: string) => `/api/v1/image-assets/${encodeURIComponent(id)}`
+export const imageUrl = (id: string, original = false) => `/api/v1/image-assets/${encodeURIComponent(id)}${original ? '?original=true' : ''}`
 export const imageApi = {
   upload: (file: File, key: string) => {
     const body = new FormData(); body.append('file', file)

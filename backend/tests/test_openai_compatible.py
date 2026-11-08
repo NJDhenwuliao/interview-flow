@@ -17,6 +17,53 @@ from backend.infrastructure.models.openai_compatible import endpoint, pinned_req
 
 
 class OpenAICompatibleTests(unittest.TestCase):
+    def test_extended_answer_budget_and_reasoning_usage_without_private_text(self):
+        def handle(request):
+            self.assertEqual(json.loads(request.content)["max_tokens"], 16384)
+            return httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {
+                "content": '{"ok":true}', "reasoning_content": "private"}}], "usage": {
+                "completion_tokens": 8000, "completion_tokens_details": {"reasoning_tokens": 4000}}})
+        config = {"provider": "openai_compatible", "model": "test", "key_ciphertext": self.secret}
+        result, usage = ModelGateway(self.vault, httpx.MockTransport(handle)).call(config, [], max_output_tokens=16384, timeout_seconds=150)
+        self.assertEqual(result, '{"ok":true}')
+        self.assertEqual(usage["reasoning_tokens"], 4000)
+        self.assertEqual(usage["output_token_limit"], 16384)
+        self.assertNotIn('private', str(usage))
+
+    def test_legacy_provider_respects_its_smaller_output_window(self):
+        def handle(request):
+            self.assertEqual(json.loads(request.content)["max_tokens"], 8192)
+            return httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {"content": "ok"}}]})
+        config = {"provider": "deepseek", "model": "deepseek-chat", "key_ciphertext": self.secret}
+        _, usage = ModelGateway(self.vault, httpx.MockTransport(handle)).call(config, [], max_output_tokens=16384)
+        self.assertEqual(usage["output_token_limit"], 8192)
+
+    def test_truncation_is_distinct_and_retains_usage_without_retry(self):
+        calls = []
+        def handle(request):
+            calls.append(request)
+            return httpx.Response(200, json={"choices": [{"finish_reason": "length", "message": {"content": None}}],
+                                             "usage": {"completion_tokens": 1600, "total_tokens": 2000}})
+        config = {"provider": "openai_compatible", "model": "test", "key_ciphertext": self.secret}
+        with self.assertRaises(ApiError) as raised:
+            ModelGateway(self.vault, httpx.MockTransport(handle)).call(config, [])
+        self.assertEqual(raised.exception.code, "MODEL_OUTPUT_TRUNCATED")
+        self.assertEqual(raised.exception.usage["completion_tokens"], 1600)
+        self.assertEqual(len(calls), 1)
+
+    def test_compatible_text_parts_are_not_reasoning_content(self):
+        handler = lambda _: httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {
+            "content": [{"type": "text", "text": '{"ok":true}'}], "reasoning_content": "private"}}]})
+        config = {"provider": "openai_compatible", "model": "test", "key_ciphertext": self.secret}
+        result, _ = ModelGateway(self.vault, httpx.MockTransport(handler)).call(config, [])
+        self.assertEqual(result, '{"ok":true}')
+
+    def test_nonstream_compatible_missing_finish_marker(self):
+        handler = lambda _: httpx.Response(200, json={"choices": [{"message": {"content": '{"ok":true}'}}]})
+        config = {"provider": "openai_compatible", "model": "test", "key_ciphertext": self.secret}
+        result, _ = ModelGateway(self.vault, httpx.MockTransport(handler)).call(config, [])
+        self.assertEqual(result, '{"ok":true}')
+
     def setUp(self):
         self.vault = KeyVault(Fernet.generate_key().decode())
         self.secret = self.vault.encrypt("offline-secret")

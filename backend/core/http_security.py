@@ -33,8 +33,9 @@ class RequestGuard:
                                status_code=status)(scope, receive, secured_send)
 
         headers = Headers(scope=scope)
-        upload = scope["path"] == "/api/v1/image-assets" and scope["method"] == "POST"
-        limit = 11 * 1024 * 1024 if upload else self.settings.max_body_bytes
+        word_upload = scope["path"] == "/api/v1/references/import-word" and scope["method"] == "POST"
+        upload = (scope["path"] == "/api/v1/image-assets" and scope["method"] == "POST") or word_upload
+        limit = (6 if word_upload else 11) * 1024 * 1024 if upload else self.settings.max_body_bytes
         write = scope["method"] not in {"GET", "HEAD", "OPTIONS"}
         if write:
             if (headers.get("origin") not in self.settings.allowed_origins

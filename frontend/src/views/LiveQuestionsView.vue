@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { Star, Clock3, ArrowUpRight } from 'lucide-vue-next'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { emptyFilters, employments, filterKeys, kinds, libraryApi, libraryQuery, origins, parseLibraryQuery, recruitments, type LibraryQuestion, type Term } from '@/services/libraryApi'
 import { learningApi } from '@/services/learningApi'
 import { learningChanged, useLearningCommand } from '@/composables/useLearning'
 import ReviewScheduleDialog from '@/components/ReviewScheduleDialog.vue'
+import BatchAnswerDialog from '@/components/BatchAnswerDialog.vue'
 const route = useRoute()
 const router = useRouter()
 const filters = reactive(emptyFilters())
@@ -17,6 +18,9 @@ const more = ref(false)
 const busy = ref(false)
 const error = ref('')
 const scheduling = ref<LibraryQuestion>()
+const selectedIds = ref<string[]>([]), batchOpen = ref(false)
+const selectedQuestions = computed(()=>questions.value.filter(q=>selectedIds.value.includes(q.id)))
+function toggleAll() { selectedIds.value = selectedIds.value.length===questions.value.length?[]:questions.value.map(q=>q.id) }
 const { busy: learningBusy, error: learningError, uncertain, run } = useLearningCommand()
 const favoritePending = new Map<string, { row_version:number;question_version_id:string;is_favorite:boolean }>()
 const favoriteLoading = ref('')
@@ -52,6 +56,7 @@ async function load(force = false) {
   controller = requestController
   const parsed = parseLibraryQuery(route.query)
   Object.assign(filters, parsed.filters); page.value = parsed.page
+  selectedIds.value=[]
   busy.value = true; error.value = ''; questions.value = []
   try {
     void loadTerms()
@@ -74,6 +79,7 @@ onBeforeUnmount(() => { active = false; controller?.abort() })
 </script>
 <template>
   <div class="page">
+    <BatchAnswerDialog v-if="batchOpen" :questions="selectedQuestions" @close="batchOpen=false" />
     <p v-if="learningError" role="status">{{learningError}}</p>
     <ReviewScheduleDialog v-if="scheduling" :question-id="scheduling.id" :question-version-id="scheduling.question_version_id || ''" @close="scheduling=undefined" @saved="scheduling=undefined" />
     <div class="page-title"><div><div class="eyebrow">YOUR TARGETED QUESTION LIBRARY</div><h1>目标化题库</h1><p>按求职目标筛选，保留每一条真实来源。</p></div><div class="form-actions"><RouterLink :to="{ path: '/training/new', query: route.query }" class="button secondary">按当前范围练习</RouterLink><RouterLink to="/extractions" class="button primary">整理面经</RouterLink></div></div>
@@ -94,9 +100,11 @@ onBeforeUnmount(() => { active = false; controller?.abort() })
     <p v-if="busy" role="status">正在查询…</p>
     <template v-else-if="!error">
       <div class="section-title"><h2>{{ total }} 道匹配标准题</h2><div class="form-actions"><span class="muted">{{ filterKeys.filter(k => parseLibraryQuery(route.query).filters[k]).length }} 项筛选已应用</span><button class="button secondary" @click="load(true)">刷新</button></div></div>
+      <div v-if="questions.length" class="batch-toolbar"><label><input type="checkbox" :checked="selectedIds.length===questions.length" @change="toggleAll" />全选本页</label><span>已选 {{selectedIds.length}} 道</span><button class="button secondary" :disabled="!selectedIds.length" @click="batchOpen=true">批量生成答案</button></div>
       <article v-for="q in questions" :key="q.id" class="question-card">
         <div class="tag-row"><span class="tag green">{{ kinds[q.question_kind] }}</span><span v-for="topic in q.topic_labels" :key="topic" class="tag">{{ topic }}</span></div>
-        <h2><RouterLink :to="{ path: `/explore/questions/${q.id}`, query: route.query }">{{ q.title }}</RouterLink></h2>
+        <h2 class="selectable-title"><input v-model="selectedIds" type="checkbox" :value="q.id" :aria-label="'选择 '+q.title" /><RouterLink :to="{ path: `/explore/questions/${q.id}`, query: route.query }">{{ q.title }}</RouterLink></h2>
+        <p v-if="q.source_titles?.length" class="source-titles">来源面经：<template v-for="(source,index) in q.source_titles" :key="source.id"><span v-if="index"> · </span><RouterLink :to="{path:'/extractions',query:{source:source.id}}">{{source.title}}</RouterLink></template><span v-if="(q.source_count||0)>q.source_titles.length"> 等 {{q.source_count}} 条来源</span></p>
       <div class="question-footer"><span class="muted">{{ q.matched_source_count }} / {{ q.source_count }} 条来源 · v{{ q.version_no }}</span><div class="question-actions"><button class="card-action" :class="{ favorited:q.is_favorite }" :disabled="learningBusy || !!favoriteLoading" :aria-pressed="!!q.is_favorite" :aria-label="q.is_favorite?'取消收藏':'收藏'" @click="favorite(q)"><Star :size="16" :fill="q.is_favorite?'currentColor':'none'" />{{ favoriteLoading===q.id?'保存中…':q.is_favorite?'已收藏':'收藏' }}</button><button class="card-action" @click="scheduling=q"><Clock3 :size="16" />加入复习</button><RouterLink class="button primary" :to="{ path: `/explore/questions/${q.id}`, query: route.query }">查看详情与证据<ArrowUpRight :size="15" /></RouterLink></div></div>
       </article>
       <div v-if="!questions.length" class="empty-state"><h2>暂无匹配问题</h2><p>可以放宽筛选，或整理新面经后确认入库。</p></div>
@@ -105,6 +113,8 @@ onBeforeUnmount(() => { active = false; controller?.abort() })
   </div>
 </template>
 <style scoped>
+.batch-toolbar{display:flex;gap:14px;align-items:center;margin:14px 0;font-size:13px}.batch-toolbar label{display:flex;align-items:center;gap:7px}.selectable-title{display:flex;gap:10px;align-items:baseline}.source-titles{font-size:12px;color:#74867c;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:7px 0 12px}.source-titles a{color:#648475;text-decoration:underline;text-underline-offset:3px}
+
 .filter-panel { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 18px; background: white; padding: 24px; border: 1px solid var(--line); border-radius: 12px; margin-bottom: 18px; }.filter-actions { grid-column: 1/-1; display: flex; justify-content: flex-end; gap: 12px; }
 .question-card { background:white;border:1px solid #e3eae6;border-radius:12px;margin:10px 0;padding:16px 20px;transition:border-color .15s }.question-card:hover{border-color:#9dbdb1}.question-card h2 { font-size:16px;font-weight:600;line-height:1.6;overflow-wrap:anywhere;margin:8px 0 12px }.question-card h2 a { color:inherit }.question-card .tag{font-size:11px;padding:3px 8px}.question-footer{display:flex;gap:12px;justify-content:space-between;align-items:center;font-size:12px}.question-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.card-action{display:inline-flex;gap:5px;align-items:center;border:0;background:transparent;padding:7px;color:#60776a;font-size:12px;cursor:pointer}.card-action.favorited{color:#a66c17}.question-actions .button{padding:8px 12px;font-size:12px;display:inline-flex;align-items:center;gap:5px}
 @media(max-width:800px) { .filter-panel { grid-template-columns: repeat(2,minmax(0,1fr)); }.question-footer { align-items: start; flex-direction: column; } }

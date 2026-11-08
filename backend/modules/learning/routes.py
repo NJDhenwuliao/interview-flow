@@ -4,6 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, Header, Query, Request
 
 from backend.modules.library.schemas import LibraryFilter
+from backend.modules.learning.schemas import LearningSelectionFilter
 from backend.modules.learning.schemas import StateInput, NoteCreate, NoteUpdate, VersionInput, ReviewCreate, ReviewAction, ReviewStart, ReviewComplete, InterviewReviews, LearningQuestionFilter, LearningNoteFilter, LearningReviewFilter
 
 Key = Annotated[UUID, Header(alias="Idempotency-Key")]
@@ -27,6 +28,10 @@ def learning_router(config):
     @router.get("/overview")
     def overview(request: Request, filters: Annotated[LibraryFilter, Query()]):
         return service(request).overview(token(request), filters)
+
+    @router.get("/selection")
+    def selection(request: Request, filters: Annotated[LearningSelectionFilter, Query()]):
+        return service(request).selection(token(request), filters, filters.tab, filters.view)
 
     @router.get("/questions")
     def questions(request: Request, filters: Annotated[LearningQuestionFilter, Query()]):

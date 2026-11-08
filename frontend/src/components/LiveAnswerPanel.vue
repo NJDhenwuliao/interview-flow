@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AnswerMarkdown from '@/components/AnswerMarkdown.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { answerApi, answerJobLabels, type ReferenceSummary, type AnswerJob, type AnswerSummary,
@@ -235,13 +236,15 @@ function action(kind: 'adopt' | 'withdraw') {
   if (!answer.value || (kind === 'withdraw' && !confirm('撤回此答案版本？历史审计记录仍保留。'))) return
   const id = answer.value.id
   void run(async () => {
-    await answerApi.action(answer.value!, kind)
+    const original = answer.value!
+    const result = await answerApi.action(original, kind)
     if (!alive) return
     selectedEvidence.value = null
     if (kind === 'withdraw') answer.value = null
-    else await selectAnswer(id)
-    await loadAnswers()
+    else answer.value = result?.answer || { ...original, is_current: true, review_state: 'approved' }
+    summaries.value = summaries.value.map(item => ({ ...item, is_current: kind === 'adopt' ? item.id === id : item.is_current && item.id !== id }))
     notice.value = kind === 'adopt' ? '已设为当前学习答案；这不表示其论断已全部验证。' : '该版本已撤回。'
+    if (kind === 'withdraw') await loadAnswers()
   })
 }
 function moreAnswers() {
@@ -263,6 +266,8 @@ function cite(label: string) { selectedEvidence.value = answer.value?.evidence.f
       <strong>{{ answerJobLabels[job.status] }}</strong><span v-if="job.error_code"> · {{ job.error_code }}</span>
       <span v-if="job.usage.total_tokens != null"> · {{ job.usage.total_tokens }} tokens</span>
       <p v-if="job.error_code === 'MODEL_OUTCOME_UNKNOWN'">结果未知，可能已计费；不会自动重试。</p>
+      <p v-if="job.error_code === 'MODEL_OUTPUT_TRUNCATED'">模型达到输出上限，答案尚未生成完整，未保存为学习答案。可重新生成；若持续发生，可在模型设置中换用更适合结构化回答的模型。不会自动重试。</p>
+      <p v-if="job.error_code === 'MODEL_OUTPUT_TRUNCATED' && job.usage.output_token_limit">本次输出上限 {{ job.usage.output_token_limit }} tokens<span v-if="job.usage.reasoning_tokens != null">，其中推理消耗 {{ job.usage.reasoning_tokens }} tokens</span>。</p>
       <p v-if="job.status === 'insufficient_evidence'">证据不足以形成答案，请补充或更换参考资料。</p>
       <button v-if="activity" class="button secondary" :disabled="busy" @click="cancel">取消任务</button>
       <button class="button secondary" :disabled="busy" @click="run(load)">刷新状态</button>
@@ -277,10 +282,8 @@ function cite(label: string) { selectedEvidence.value = answer.value?.evidence.f
       <button v-if="!configLoading && !configReady" class="button secondary" :disabled="busy" @click="configure">重新加载配置</button>
       <p v-if="configReady && !references.length" role="status">还没有参考资料。请先到“管理参考资料”添加技术文档，再回来生成有依据的答案。</p>
       <p v-if="configReady && !modelId" class="muted">请先配置可用模型。<button class="button secondary" @click="openModelSettings">模型设置</button></p>
-      <label>技术名称约束（可选，精确匹配）<input v-model="technology" maxlength="100" :disabled="busy" placeholder="留空表示不限制" /></label>
-      <label>技术版本约束（可选，精确匹配）<input v-model="techVersion" maxlength="100" :disabled="busy" placeholder="不推断版本范围兼容性" /></label>
       <form class="actions" @submit.prevent="searchReferences()"><input v-model="refSearch" placeholder="搜索参考资料" maxlength="120" /><button class="button secondary" :disabled="busy">搜索</button></form>
-      <p class="muted">已选 {{ selected.length }}/10。<RouterLink to="/references">管理参考资料</RouterLink>。只发送预览中显示的证据片段。</p>
+      <p class="muted">已选 {{ selected.length }}/10。<RouterLink to="/references">管理参考资料</RouterLink>。发送题目、来源中的公司/岗位等必要背景，以及预览中的资料片段。</p>
       <label v-for="ref in references" :key="ref.id" class="reference-option"><input v-model="selected" type="checkbox" :value="ref.id" :disabled="busy || (!selected.includes(ref.id) && selected.length >= 10)" />
         <span>{{ ref.title }} <small>v{{ ref.version_no }} · {{ ref.metadata.technology }} {{ ref.metadata.tech_version }}</small></span></label>
       <button v-if="refMore" class="button secondary" :disabled="busy" @click="searchReferences(true)">更多资料</button>
@@ -293,7 +296,7 @@ function cite(label: string) { selectedEvidence.value = answer.value?.evidence.f
         <details v-for="e in preview.evidence" :key="e.label"><summary>{{ e.label }} · {{ e.title }} · v{{ e.version_no }}</summary><pre>{{ e.body }}</pre></details>
       </div>
       </template>
-      <p class="muted">点击生成后会使用已配置模型，可能产生费用。</p>
+      <p class="muted">点击生成会发送题目及至多3份来源中的公司、岗位、招聘类型与岗位经验要求，使用已配置模型，可能产生费用。每题输出预算最多16384 tokens（含模型可能计入的推理消耗），实际以供应商账单为准。</p>
       <div class="actions"><button class="button primary" :disabled="busy || (useReferences && (!preview?.can_generate || !modelId))" @click="generate">确认生成</button>
         <button class="button secondary" :disabled="busy" @click="configuring = false">关闭配置</button></div>
     </section>
@@ -323,17 +326,17 @@ function cite(label: string) { selectedEvidence.value = answer.value?.evidence.f
           </fieldset>
         </form>
         <div v-else class="answer-reading" :class="{ 'with-evidence': selectedEvidence && !assistantOpen }">
-          <div><section v-for="section in answer.sections" :key="section.id" class="answer-section"><h3>{{ section.title }}</h3>
-              <StudySelectableText v-if="questionVersionId && !answer.stale" :text="section.body" :code="section.kind === 'code'"
+          <div><section v-for="section in [...answer.sections].sort((a,b) => Number(b.kind === 'summary')-Number(a.kind === 'summary'))" :key="section.id" class="answer-section" :class="{ 'interview-script': section.kind === 'summary' }"><h3>{{ section.kind === 'summary' ? '面试话术' : section.title }}</h3>
+              <StudySelectableText v-if="questionVersionId && !answer.stale" :text="section.body" :code="section.kind === 'code'" markdown
                 :anchor="{ question_id: questionId, question_version_id: questionVersionId, anchor_kind: 'answer_section', answer_version_id: answer.id, answer_section_id: section.id }"
                 @ask="emit('ask', $event)" />
-              <pre v-else :class="{ code: section.kind === 'code' }">{{ section.body }}</pre>
+              <AnswerMarkdown v-else :source="section.body" :code="section.kind === 'code'" />
               <button v-if="questionVersionId && !answer.stale" class="section-ask"
                 @click="emit('ask', { anchor: { question_id: questionId, question_version_id: questionVersionId, anchor_kind: 'answer_section_whole', answer_version_id: answer.id, answer_section_id: section.id }, text: section.body, intent: 'custom' })">问AI · 这段解释</button>
               <button v-for="citation in section.citations" :key="citation.label" class="citation" @click="cite(citation.label)">[{{ citation.label }}] 查看依据 · 待核对</button>
             </section>
             <p v-if="answer.limitations" class="limitations">{{ answer.limitations }}</p>
-            <div class="actions"><button class="button primary" :disabled="busy || answer.stale || answer.references_updated" @click="action('adopt')">设为当前学习答案</button>
+            <div class="actions"><span v-if="answer.is_current && answer.review_state === 'approved'" class="adopted-answer" role="status">✓ 已设为当前学习答案</span><button class="button primary" :disabled="busy || answer.stale || answer.references_updated || (answer.is_current && answer.review_state === 'approved')" @click="action('adopt')">{{ busy ? '正在保存…' : answer.is_current && answer.review_state === 'approved' ? '当前学习答案' : '设为当前学习答案' }}</button>
               <button class="button secondary" :disabled="busy" @click="startEdit">修订答案</button>
               <button class="button secondary" :disabled="busy" @click="action('withdraw')">撤回版本</button></div>
           </div>
@@ -352,6 +355,7 @@ function cite(label: string) { selectedEvidence.value = answer.value?.evidence.f
 </template>
 
 <style scoped>
+.answer-section.interview-script{padding:20px 24px;border:1px solid #d0e7d9;border-radius:12px;background:#f3faf5;margin:18px 0 28px}.interview-script h3{color:#147455;font-size:17px}
 .answer-model-summary{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:16px 18px;background:#edf6f0;border:1px solid #d6e9df;border-radius:10px}.answer-model-summary strong,.answer-model-summary span,.answer-model-summary small{display:block}.answer-model-summary small,.answer-model-summary span{color:var(--muted);font-size:12px;line-height:1.8}.answer-model-summary strong{margin:4px 0;overflow-wrap:anywhere}.answer-model-summary button{flex-shrink:0}
 .answer-panel { margin-top:24px; padding:24px; border:1px solid #dfe5ee; border-radius:16px; background:#fff; }
 .answer-heading,.actions { display:flex; flex-wrap:wrap; gap:12px; align-items:center; }.answer-heading { justify-content:space-between; }

@@ -110,7 +110,7 @@ class AnswerService:
                 return {"status": "withdrawn"}
             row = answer_detail(c, aid)
             if not withdraw and row["is_current"] and row["review_state"] == "approved":
-                return {"status": "approved"}
+                return {"status": "approved", "answer": row}
             if row["row_version"] != payload.row_version:
                 raise ApiError(409, "VERSION_CONFLICT", "答案已变化，请重新加载")
             if not withdraw and (row["stale"] or row["references_updated"]):
@@ -121,4 +121,5 @@ class AnswerService:
             c.execute(text("""UPDATE app.answer_versions SET review_state=:state,reviewed_by=:u,reviewed_at=now(),
               withdrawn_at=CASE WHEN :withdraw THEN now() ELSE NULL END WHERE id=:id"""),
               {"state": "withdrawn" if withdraw else "approved", "u": who["user_id"], "withdraw": withdraw, "id": aid})
-            return {"status": "withdrawn" if withdraw else "approved"}
+            return {"status": "withdrawn" if withdraw else "approved",
+                    "answer": None if withdraw else answer_detail(c, aid)}
