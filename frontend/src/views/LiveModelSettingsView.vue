@@ -5,27 +5,31 @@ import TextModelSettings from '@/components/TextModelSettings.vue'
 import EmbeddingSettings from '@/components/EmbeddingSettings.vue'
 import VisionSettings from '@/components/VisionSettings.vue'
 import AppDialog from '@/components/AppDialog.vue'
+import SpeechSettings from '@/components/SpeechSettings.vue'
 const props = defineProps<{ embedded?: boolean }>()
 type Kind = 'chat' | 'answer' | 'vision' | 'embedding'
+type Tab = Kind | 'speech'
 const emit = defineEmits<{ changed: [kind: Kind] }>()
 const chat = ref<InstanceType<typeof TextModelSettings>>()
 const answer = ref<InstanceType<typeof TextModelSettings>>()
 const vision = ref<InstanceType<typeof VisionSettings>>()
 const embedding = ref<InstanceType<typeof EmbeddingSettings>>()
-const tab = ref<Kind>('chat'), visited = ref<Kind[]>(['chat']), tabId = useId()
-const tabs: { key: Kind; label: string; hint: string }[] = [
+const speech = ref<InstanceType<typeof SpeechSettings>>()
+const tab = ref<Tab>('chat'), visited = ref<Tab[]>(['chat']), tabId = useId()
+const tabs: { key: Tab; label: string; hint: string }[] = [
   { key: 'chat', label: '聊天模型', hint: '整理面经 · 题库训练' },
   { key: 'answer', label: '参考答案', hint: '统一默认 · 各题复用' },
   { key: 'vision', label: '图片识别', hint: '多模态 · 专用 OCR' },
   { key: 'embedding', label: 'Embedding · 语义检索', hint: '向量空间 · 资料索引' },
+  { key: 'speech', label: '实时语音', hint: '识别 · 面试官声音' },
 ]
-const children = computed(() => [chat.value, answer.value, vision.value, embedding.value])
+const children = computed(() => [chat.value, answer.value, vision.value, embedding.value, speech.value])
 const isBusy = computed(() => children.value.some(c => c?.busy))
 const hasDraft = computed(() => children.value.some(c => c?.dirty))
 const confirmLeave = ref(false)
 let leaveDecision: ((allowed: boolean) => void) | null = null
 defineExpose({ isBusy, hasDraft })
-function select(kind: Kind) { tab.value = kind; if (!visited.value.includes(kind)) visited.value.push(kind) }
+function select(kind: Tab) { tab.value = kind; if (!visited.value.includes(kind)) visited.value.push(kind) }
 function canLeave() {
   if (isBusy.value) return false
   if (!hasDraft.value) return true
@@ -42,7 +46,7 @@ function tabKey(event: KeyboardEvent) {
   if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
   event.preventDefault()
   const index = tabs.findIndex(t => t.key === tab.value)
-  select(tabs[event.key === 'Home' ? 0 : event.key === 'End' ? 3 : (index + (event.key === 'ArrowLeft' ? 3 : 1)) % 4]!.key)
+  select(tabs[event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length-1 : (index + (event.key === 'ArrowLeft' ? tabs.length-1 : 1)) % tabs.length]!.key)
   document.getElementById(`${tabId}-${tab.value}`)?.focus()
 }
 </script>
@@ -61,6 +65,7 @@ function tabKey(event: KeyboardEvent) {
       <p>离开将丢弃尚未保存的配置和密钥。</p>
       <div class="form-actions"><button class="button secondary" @click="decideLeave(false)">继续编辑</button><button class="button danger" @click="decideLeave(true)">放弃并离开</button></div>
     </AppDialog>
+    <section v-show="tab === 'speech'" :id="`${tabId}-speech-panel`" role="tabpanel" :aria-labelledby="`${tabId}-speech`"><SpeechSettings v-if="visited.includes('speech')" ref="speech" /></section>
   </div>
 </template>
 <style scoped>

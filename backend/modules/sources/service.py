@@ -8,7 +8,7 @@ from backend.infrastructure.database.session import Database
 from backend.core.errors import ApiError
 from backend.modules.sources.schemas import SourceCreate, SourceUpdate
 
-SUMMARY = """SELECT d.id,d.title,d.created_at,d.updated_at,d.row_version,d.is_demo,d.source_type,
+SUMMARY = """SELECT d.id,d.title,d.created_at,d.updated_at,d.row_version,d.is_demo,d.source_type,d.source_platform,d.canonical_url,
     v.version_no FROM app.documents d JOIN app.document_versions v
     ON v.workspace_id=d.workspace_id AND v.id=d.current_version_id
     WHERE d.deleted_at IS NULL AND d.document_kind='interview_experience'"""
@@ -200,6 +200,8 @@ class SourceService:
               (SELECT l.asset_id FROM app.document_asset_links l JOIN app.document_versions v ON v.id=l.document_version_id
                WHERE v.document_id=:id) RETURNING object_key,display_key"""), {"id": document_id}).mappings())
             c.execute(text("""UPDATE app.image_imports SET status='cancelled',deleted_at=now()
+              WHERE document_id=:id"""), {"id": document_id})
+            c.execute(text("""UPDATE app.link_imports SET status='cancelled',lease_token=NULL,lease_until=NULL
               WHERE document_id=:id"""), {"id": document_id})
             c.execute(text("UPDATE app.documents SET deleted_at=now() WHERE id=:id"), {"id": document_id})
             self._bump(c, identity, access=True)

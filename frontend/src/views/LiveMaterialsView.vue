@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import AppDialog from '@/components/AppDialog.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import ImageImportPanel from '@/components/ImageImportPanel.vue'
+import LinkImportPanel from '@/components/LinkImportPanel.vue'
 import { imageApi, imageUrl } from '@/services/imageApi'
 import { ApiError, liveApi, type SourceDetail, type SourcePage, type VersionSummary } from '@/services/liveApi'
 
@@ -32,6 +33,9 @@ const confirmDiscard = ref(false)
 const form = reactive({ title: '', raw_text: '' })
 const imageHistory = ref<InstanceType<typeof ImageImportPanel>>()
 const imagePanel = ref<InstanceType<typeof ImageImportPanel>>()
+const linkPanel = ref<InstanceType<typeof LinkImportPanel>>()
+const linkHistory = ref<InstanceType<typeof LinkImportPanel>>()
+const importKind = ref<'manual' | 'link'>('link')
 const sourceImages = ref<{ asset_id: string; ordinal: number }[]>([])
 const creating = computed(() => route.query.import === '1')
 const selectedId = computed(() => typeof route.query.source === 'string' ? route.query.source : '')
@@ -106,8 +110,8 @@ function edit() {
   editing.value = true; error.value = ''; conflict.value = false; oldVersion.value = null
 }
 function canLeave() {
-  if (busy.value || imagePanel.value?.busy || imageHistory.value?.busy) return false
-  if (!(dirty.value || imagePanel.value?.dirty)) return true
+  if (busy.value || imagePanel.value?.busy || imageHistory.value?.busy || linkPanel.value?.busy) return false
+  if (!(dirty.value || imagePanel.value?.dirty || linkPanel.value?.dirty)) return true
   confirmDiscard.value = true
   return new Promise<boolean>(resolve => { discardDecision = resolve })
 }
@@ -165,6 +169,22 @@ async function imageAccepted(id: string) {
   await imageHistory.value?.refresh()
   await imageHistory.value?.open({ id } as import('@/services/imageApi').ImageImport)
 }
+async function linkAccepted() {
+  notice.value = '链接已登记，可在链接导入进度中查看。'
+  await navigateAfterSave({})
+  await linkHistory.value?.refresh()
+}
+async function manualImport() {
+  importKind.value = 'manual'
+  await router.replace({ query: { import: '1' } })
+}
+watch(() => route.query.imageImport, async id => {
+  if (typeof id === 'string') await imageHistory.value?.open({ id } as import('@/services/imageApi').ImageImport)
+})
+onMounted(() => {
+  const id = route.query.imageImport
+  if (typeof id === 'string') void imageHistory.value?.open({ id } as import('@/services/imageApi').ImageImport)
+})
 async function reloadLatest() {
   // Keep the user's unsaved text, but show the new original and update CAS version.
   if (!detail.value || busy.value) return
@@ -223,13 +243,14 @@ onBeforeUnmount(() => { active = false; detailGeneration++; listController?.abor
     <div class="live-notice"><AppIcon name="ShieldCheck" :size="17" /><span>仅自己可见 · 保存原文不会调用模型。详情中的“AI 整理”需要单独确认；修改原文会使旧版抽取及派生题目失效。</span></div>
     <p v-if="notice" class="success-text" role="status">{{ notice }}</p>
     <ImageImportPanel ref="imageHistory" :form-visible="false" @saved="() => { if (!loading) void loadList() }" />
+    <LinkImportPanel ref="linkHistory" :form-visible="false" @saved="() => { if (!loading) void loadList() }" @manual="manualImport" />
     <form class="material-tools" @submit.prevent="runSearch"><label class="search-input"><AppIcon name="Search" :size="16" /><input v-model="searchInput" maxlength="120" aria-label="搜索标题" placeholder="搜索面经标题…" /></label><button class="button secondary" type="submit">搜索</button><span class="muted text-small">{{ result.total }} 份资料</span></form>
     <div v-if="listError" class="empty-state" role="alert"><p>{{ listError }}</p><button class="button primary" @click="loadList">重新加载</button></div>
     <div v-else class="table-wrap" :aria-busy="loading">
       <p v-if="loading" class="live-loading" role="status">正在读取资料…</p>
       <table v-else class="data-table"><thead><tr><th>标题 / 来源</th><th>保存时间</th><th>版本</th><th>状态</th><th>可见范围</th><th></th></tr></thead><tbody>
         <tr v-for="source in result.items" :key="source.id">
-          <td><button class="document-title" @click="router.replace({ query: { source: source.id } })"><AppIcon name="FileText" :size="18" /><span>{{ source.title }}<small>{{ source.is_demo ? '演示材料' : source.source_type === 'upload' ? '图片转录' : '手工录入' }}</small></span></button></td>
+          <td><button class="document-title" @click="router.replace({ query: { source: source.id } })"><AppIcon name="FileText" :size="18" /><span>{{ source.title }}<small>{{ source.is_demo ? '演示材料' : source.source_type === 'permitted_web' ? '链接导入' : source.source_type === 'upload' ? '图片转录' : '手工录入' }}</small></span></button></td>
           <td>{{ date(source.created_at) }}</td><td>v{{ source.version_no }}</td><td><span class="tag green">已保存 · 待整理</span></td><td><span class="muted text-small">仅自己</span></td><td><button class="icon-button" :aria-label="`查看 ${source.title}`" @click="router.replace({ query: { source: source.id } })"><AppIcon name="ChevronRight" /></button></td>
         </tr>
       </tbody></table>
@@ -240,7 +261,11 @@ onBeforeUnmount(() => { active = false; detailGeneration++; listController?.abor
     <AppDialog :open="dialogOpen && !deleting" :title="creating ? '录入面经' : editing ? '编辑资料 · 保留历史版本' : '面经资料详情'" wide @close="close">
       <p v-if="detailLoading" role="status">正在读取资料和版本…</p>
       <template v-else>
-        <ImageImportPanel v-if="creating" ref="imagePanel" :history-visible="false" @saved="textSaved" @accepted="imageAccepted" />
+        <template v-if="creating">
+          <div class="form-actions import-tabs"><button class="button" :class="importKind === 'link' ? 'primary' : 'secondary'" @click="importKind = 'link'">链接导入</button><button class="button" :class="importKind === 'manual' ? 'primary' : 'secondary'" @click="importKind = 'manual'">粘贴文字 / 上传图片</button></div>
+          <LinkImportPanel v-show="importKind === 'link'" ref="linkPanel" :history-visible="false" @accepted="linkAccepted" />
+          <ImageImportPanel v-show="importKind === 'manual'" ref="imagePanel" :history-visible="false" @saved="textSaved" @accepted="imageAccepted" />
+        </template>
         <form v-else-if="editing" @submit.prevent="save">
           <div class="form-grid"><label class="field full"><span>标题 *</span><input v-model="form.title" required maxlength="120" :disabled="busy" placeholder="例如：后端开发一面复盘" /></label><label class="field full"><span>面经原文 *</span><textarea v-model="form.raw_text" required maxlength="20000" rows="12" :disabled="busy" placeholder="粘贴问题、流程及原始上下文，不必先完成分类。" /><small class="muted">{{ form.raw_text.length }} / 20000</small></label></div>
           <details v-if="editing && detail" class="current-original"><summary>核对当前服务器原文（v{{ detail.version_no }}）</summary><h3>{{ detail.title }}</h3><pre>{{ detail.raw_text }}</pre></details>
@@ -251,6 +276,7 @@ onBeforeUnmount(() => { active = false; detailGeneration++; listController?.abor
         <div v-else-if="detail" class="source-detail">
           <div class="tag-row"><span class="tag green">已保存 · 待整理</span><span class="tag">仅自己</span><span v-if="detail.is_demo" class="tag orange">演示材料</span></div>
           <h2>{{ detail.title }}</h2><p class="muted text-small">录入于 {{ date(detail.created_at) }} · 当前版本 v{{ detail.version_no }}</p>
+          <p v-if="detail.canonical_url"><a :href="detail.canonical_url" target="_blank" rel="noopener noreferrer">打开来源原帖 ↗</a></p>
           <p class="source-original">{{ detail.raw_text }}</p>
           <p v-if="notice" class="success-text" role="status">{{ notice }}</p>
           <div v-if="sourceImages.length" class="source-images"><h3>来源图片</h3><img v-for="image in sourceImages" :key="image.asset_id" :src="imageUrl(image.asset_id)" :alt="`面经原图${image.ordinal + 1}`" @dblclick="previewImage = imageUrl(image.asset_id)" /></div>

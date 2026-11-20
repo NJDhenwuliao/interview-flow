@@ -13,3 +13,4 @@ psycopg[binary]==3.3.3
 Pillow==12.3.0
 python-multipart==0.0.32
 langgraph==1.2.12
+playwright==1.65.2

@@ -17,6 +17,19 @@ from backend.infrastructure.models.openai_compatible import endpoint, pinned_req
 
 
 class OpenAICompatibleTests(unittest.TestCase):
+    def test_unknown_network_outcome_has_safe_latency_phase_and_never_retries(self):
+        for error,phase in [(httpx.ReadTimeout,'read_timeout'),(httpx.ConnectTimeout,'connect_timeout'),(httpx.ReadError,'connection_interrupted')]:
+            calls=[]
+            def handle(request):
+                calls.append(1)
+                raise error('private error URL or credentials must never be persisted')
+            config={'provider':'deepseek','model':'deepseek-chat','key_ciphertext':self.secret}
+            with self.assertRaises(ApiError) as raised:
+                ModelGateway(self.vault,httpx.MockTransport(handle)).call(config,[],timeout_seconds=150)
+            self.assertEqual(raised.exception.code,'MODEL_OUTCOME_UNKNOWN')
+            self.assertEqual(raised.exception.usage['failure_kind'],phase)
+            self.assertGreaterEqual(raised.exception.usage['latency_ms'],0)
+            self.assertNotIn('private',str(raised.exception.usage));self.assertEqual(len(calls),1)
     def test_extended_answer_budget_and_reasoning_usage_without_private_text(self):
         def handle(request):
             self.assertEqual(json.loads(request.content)["max_tokens"], 16384)

@@ -1,0 +1,40 @@
+<script setup lang="ts">
+import { onMounted, ref } from 'vue'
+import { useVoiceInterview } from '@/composables/useVoiceInterview'
+import { voiceInterviewApi as api } from '@/services/voiceInterviewApi'
+const props=defineProps<{sessionId:string;sessionStatus:string}>()
+const emit=defineEmits<{changed:[]}>()
+const v=useVoiceInterview(props.sessionId,()=>emit('changed'))
+const devices=ref<MediaDeviceInfo[]>([]),device=ref(''),showCaptions=ref(true),editing=ref(''),revision=ref(0),correction=ref(''),saving=ref(false)
+async function check(){await v.checkDevice(device.value);try{if(navigator.mediaDevices)devices.value=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='audioinput')}catch{v.error.value='无法读取设备列表，请检查浏览器麦克风权限。'}}
+async function finish(){if(confirm('结束本场面试并生成复盘？已确认的回答会保留。'))await v.command('finish')}
+async function retry(){if(confirm('重新请求面试官回应？上次请求可能已计费，本次可能再次产生费用。'))await v.command('retry')}
+async function text(){if(confirm('切换到文字面试？如需补全上一问，可能产生一次模型费用。'))await v.command('text')}
+async function correct(){if(saving.value)return;saving.value=true;try{await api.correct(props.sessionId,v.epoch.value||v.state.value?.epoch||1,editing.value,revision.value,correction.value);editing.value='';await v.refresh();emit('changed')}catch(e){v.error.value=e instanceof Error?e.message:'修改失败'}finally{saving.value=false}}
+onMounted(()=>void v.refresh())
+</script>
+<template>
+  <section class="voice-panel" aria-label="实时语音面试">
+    <div class="voice-top"><span class="voice-badge">实时语音</span><button class="voice-link" @click="showCaptions=!showCaptions">{{showCaptions?'收起字幕':'展开字幕'}}</button></div>
+    <div :class="['voice-orb',{'is-speaking':v.activity.value==='speaking','is-listening':v.ready.value&&v.activity.value==='listening'}]" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+    <h2 role="status">{{sessionStatus==='paused'?'面试已暂停':v.status.value}}</h2>
+    <p v-if="!v.connected.value" class="voice-hint">连接后直接说话，面试官会自动接话。说话时可以打断，也可以使用下方按钮。</p>
+    <p v-if="v.error.value" role="alert" class="voice-error">{{v.error.value}}</p>
+    <div v-if="!v.connected.value" class="voice-preflight"><label>麦克风<select v-model="device"><option value="">系统默认设备</option><option v-for="d in devices" :key="d.deviceId" :value="d.deviceId">{{d.label||'麦克风'}}</option></select></label>
+      <div class="voice-device-actions"><button class="button secondary" :disabled="v.busy.value" @click="v.checking.value?v.stopPreview():check()">{{v.checking.value?'停止检查':'检查麦克风'}}</button><button class="button secondary" @click="v.testSpeaker">测试扬声器</button></div>
+      <meter v-if="v.checking.value" :value="v.volume.value" min="0" max="100" aria-label="麦克风音量" />
+      <button class="button primary voice-start" :disabled="v.busy.value" @click="v.start(device)">{{v.busy.value?'正在连接…':sessionStatus==='paused'?'重新连接并继续面试':'连接并开始语音'}}</button>
+      <button v-if="v.takeover.value" class="button secondary" :disabled="v.busy.value" @click="v.takeOver(device)">接管本场面试，断开旧页面</button>
+      <p class="voice-privacy">设备检查在本地进行。开始后音频发送给语音供应商，岗位和相关背景发送给对话模型，可能产生费用；默认不保存录音，保留转录用于复盘。</p>
+    </div>
+    <div v-if="v.connected.value" class="voice-controls"><button class="button secondary" @click="v.toggleMute">{{v.muted.value?'开启麦克风':'麦克风静音'}}</button><button class="button secondary" :disabled="!v.ready.value" @click="v.control('commit')">我说完了</button><button class="button secondary" :disabled="!v.ready.value" @click="v.control('interrupt')">打断</button><button class="button secondary" :disabled="v.busy.value" @click="v.command('pause')">暂停</button><button class="button secondary" @click="v.allowAudio">允许播放</button></div>
+    <div v-if="v.state.value?.state==='recovering'&&v.connected.value" class="voice-recovery"><button class="button primary" :disabled="v.busy.value" @click="retry">重试本次回应</button><button class="button secondary" :disabled="v.busy.value" @click="v.command('replay')">重新听已保存的问题</button></div>
+    <button v-if="v.connected.value&&v.ready.value" class="voice-link" :disabled="v.busy.value" @click="v.command('replay')">重新听当前问题（可能产生语音合成费用）</button>
+    <div v-if="showCaptions&&(v.partial.value||v.spoken.value)" class="voice-captions" aria-live="polite"><p v-if="v.spoken.value"><small>面试官</small>{{v.spoken.value}}</p><p v-if="v.partial.value" class="draft"><small>正在识别</small>{{v.partial.value}}</p></div>
+    <div class="voice-bottom"><button class="voice-link" :disabled="v.busy.value" @click="text">改为文字面试</button><button class="voice-link end" :disabled="v.busy.value" @click="finish">结束并复盘</button></div>
+    <details v-if="v.state.value?.transcripts.length" class="voice-transcripts"><summary>查看与修正已确认的语音转录</summary><article v-for="t in v.state.value.transcripts" :key="t.answer_id"><p>{{t.body}}</p><button class="voice-link" @click="editing=t.answer_id;revision=t.revision;correction=t.body">修正识别文字</button></article><form v-if="editing" @submit.prevent="correct"><label>修正后的回答<textarea v-model="correction" maxlength="8000" rows="4" /></label><p class="voice-hint">修正会更新上下文并打断当前输出；若模型基于旧转录已经回应，请主动重试以重新生成。</p><button class="button primary" :disabled="saving">保存修正</button><button type="button" class="button secondary" @click="editing=''">取消</button></form></details>
+  </section>
+</template>
+<style scoped>
+.voice-panel{background:linear-gradient(150deg,#f2f8f5,#fff 65%,#f3f5fc);border:1px solid var(--line);border-radius:24px;padding:24px;margin-bottom:24px;text-align:center}.voice-top,.voice-bottom{display:flex;justify-content:space-between;align-items:center}.voice-badge{font-size:12px;color:#25694d;background:#e0eee5;padding:6px 12px;border-radius:20px}.voice-link{background:none;border:0;color:var(--primary);font:inherit;font-size:13px;cursor:pointer;padding:8px}.voice-link:disabled{opacity:.5}.end{color:#9b4640}.voice-orb{height:106px;width:106px;border-radius:50%;margin:25px auto 18px;background:radial-gradient(circle at 35% 30%,#afd8c2,#3c8065);box-shadow:0 12px 35px #28684b22;display:flex;gap:4px;align-items:center;justify-content:center}.voice-orb span{width:4px;height:13px;border-radius:5px;background:#fff9}.voice-orb span:nth-child(2),.voice-orb span:nth-child(4){height:24px}.voice-orb span:nth-child(3){height:35px}.is-speaking span{animation:wave .85s infinite alternate}.is-speaking span:nth-child(2n){animation-delay:.3s}.is-listening{box-shadow:0 0 0 12px #3e916510,0 12px 35px #28684b22}.voice-panel h2{font-size:20px}.voice-hint,.voice-privacy{font-size:13px;color:var(--muted);line-height:1.8}.voice-preflight{max-width:570px;margin:20px auto;display:grid;gap:15px}.voice-preflight label{display:flex;align-items:center;gap:14px;font-size:14px}.voice-preflight select{flex:1;min-width:0;padding:10px;border:1px solid var(--line);border-radius:8px}.voice-device-actions,.voice-controls,.voice-recovery{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin:15px 0}.voice-start{padding:14px}.voice-privacy{text-align:left;margin:0}.voice-error{padding:14px;background:#fff3e3;border-radius:10px;text-align:left;font-size:14px;line-height:1.8}.voice-captions{max-width:730px;margin:20px auto;text-align:left;line-height:1.9;background:#ffffffa0;padding:12px 20px;border-radius:12px}.voice-captions small{display:block;color:var(--muted);font-size:11px}.draft{color:var(--muted)}meter{width:100%}.voice-bottom{margin-top:20px;border-top:1px solid var(--line);padding-top:12px}.voice-transcripts{text-align:left;font-size:13px;margin-top:20px}.voice-transcripts article{border-bottom:1px solid var(--line);padding:8px 0;white-space:pre-wrap}.voice-transcripts textarea{display:block;width:100%;font:inherit;padding:12px;border:1px solid var(--line);border-radius:8px}.voice-transcripts form{margin-top:18px}.voice-transcripts summary{cursor:pointer;color:var(--muted)}@keyframes wave{to{transform:scaleY(.4)}}@media(prefers-reduced-motion:reduce){.is-speaking span{animation:none}}@media(max-width:600px){.voice-panel{padding:18px}.voice-controls .button{flex:1 1 40%}}
+</style>

@@ -3,6 +3,7 @@ from sqlalchemy import text
 from backend.core.errors import ApiError
 from backend.core.paths import PROMPTS_ROOT
 from backend.modules.profile.schemas import ResumeResult
+from backend.modules.profile.resume_text import skills_original
 
 
 def process_one(engine, gateway, storage):
@@ -24,11 +25,17 @@ def process_one(engine, gateway, storage):
             source = '\n\n'.join(job['texts'])
             if len(source) > 40000:
                 raise ApiError(422,'RESUME_TEXT_LIMIT','简历文字超过40000字符，请分批整理')
-            prompt = PROMPTS_ROOT.joinpath('resume_v1.txt').read_text(encoding='utf-8')
+            prompt = PROMPTS_ROOT.joinpath('resume_v2.txt').read_text(encoding='utf-8')
             raw, usage = gateway.call(job['config'],[
                 {'role':'system','content':prompt+'\nJSON Schema:\n'+json.dumps(ResumeResult.model_json_schema(),ensure_ascii=False)},
                 {'role':'user','content':json.dumps({'resume_text':source},ensure_ascii=False)}],max_output_tokens=6000)
-            result = ResumeResult.model_validate_json(raw).model_dump(mode='json')
+            parsed = ResumeResult.model_validate_json(raw)
+            original = skills_original(source)
+            if original:
+                parsed.data = type(parsed.data).model_validate({**parsed.data.model_dump(),'technical_stack':original[:4000]})
+                if len(original)>4000 and len(parsed.warnings)<10:
+                    parsed.warnings.append('技术栈原文超过4000字符，请核对并手动保留重要原句。')
+            result = parsed.model_dump(mode='json')
     except ApiError as exc:
         error, usage = exc.code, getattr(exc,'usage',usage)
     except (ValueError, TypeError):

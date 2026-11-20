@@ -1,0 +1,9 @@
+# Windows x64 / Python 3.13 verified; independent of backend/.venv.
+livekit-agents==1.8.11
+livekit==1.2.0
+livekit-api==1.2.2
+psycopg[binary]==3.3.3
+SQLAlchemy==2.0.48
+cryptography==46.0.5
+httpx==0.28.1
+pydantic==2.13.5

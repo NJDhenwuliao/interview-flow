@@ -4,7 +4,7 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate, RouterLink, useRoute, useRoute
 import ExtractionEditor from '@/components/ExtractionEditor.vue'
 import AppDialog from '@/components/AppDialog.vue'
 import { ApiError, liveApi, type SourceDetail } from '@/services/liveApi'
-import { extractionApi, jobLabels, type ExtractionResult, type Job, type JobDetail, type ModelConfig } from '@/services/extractionApi'
+import { extractionApi, extractionErrorMessage, jobLabels, type ExtractionResult, type Job, type JobDetail, type ModelConfig } from '@/services/extractionApi'
 import { useModelConfigUpdates, useModelSettings } from '@/composables/useModelSettings'
 const openModelSettings = useModelSettings()
 const route = useRoute()
@@ -210,7 +210,11 @@ onBeforeUnmount(() => { active = false; generation++; clearTimeout(timer); windo
       <button v-if="detail.status === 'approved' && detail.review_origin === 'automatic'" class="button secondary" :disabled="busy || detail.stale" @click="confirmAutomatic">我已人工核对全部结果</button>
       <p v-if="detail.stale" class="error-text">原文已有新版本，此结果不能继续保存或入库；旧版派生题目已从题库隐藏。请为当前版本重新抽取。</p>
       <p v-if="detail.status === 'queued' || detail.status === 'running'" role="status">后台处理中，页面将自动更新。离开页面不会取消任务。</p>
-      <p v-if="detail.error_code" class="error-text">任务失败：{{ detail.error_code }}。未自动重试；请核对配置与原文后自行创建新任务。请求结果未知时可能已经计费。</p>
+      <div v-if="detail.error_code" class="error-text" role="alert">
+        <p>整理失败：{{ extractionErrorMessage(detail.error_code) }}</p>
+        <small>错误代码：{{ detail.error_code }} · 未自动重试</small>
+        <div v-if="detail.status === 'failed' && !detail.stale" class="form-actions"><RouterLink class="button primary" :to="{ path: '/extractions', query: { source: detail.document_id } }">使用现有文字重新整理</RouterLink></div>
+      </div>
       <p class="muted text-small">提示词：{{ detail.prompt_version }} · 尝试次数：{{ detail.attempts }} · Token：{{ detail.usage.total_tokens ?? '未知' }}（不是账单）</p>
       <button v-if="conflict" class="button secondary" :disabled="busy" @click="refreshConflict">刷新任务状态（保留本地草稿）</button>
       <div v-if="conflict" class="conflict-summary"><strong>任务状态已变化</strong><p>本地编辑内容仍已保留。请查看来源与任务状态后再决定是否继续。</p></div>

@@ -1,8 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { extractionApi } from '../extractionApi'
+import { extractionApi, extractionErrorMessage } from '../extractionApi'
 afterEach(() => vi.unstubAllGlobals())
 
 describe('extraction API contract', () => {
+  it('explains old unknown validation and distinguishes new failures without requesting another model call', () => {
+    expect(extractionErrorMessage('EXTRACTION_INVALID')).toContain('旧任务未记录')
+    expect(extractionErrorMessage('EXTRACTION_INVALID')).toContain('无需再次获取图片或OCR')
+    expect(extractionErrorMessage('EXTRACTION_INVALID_JSON')).toContain('JSON')
+    expect(extractionErrorMessage('EXTRACTION_INVALID_FIELDS')).toContain('字段')
+    expect(extractionErrorMessage('EXTRACTION_INVALID_EVIDENCE')).toContain('原文')
+    expect(extractionErrorMessage('MODEL_OUTCOME_UNKNOWN')).toContain('可能已经计费')
+  })
   it('preserves consent, source version and retry key', async () => {
     const fetcher = vi.fn().mockResolvedValue(new Response('{"id":"job"}'))
     vi.stubGlobal('fetch', fetcher)

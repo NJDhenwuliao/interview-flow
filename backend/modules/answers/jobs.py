@@ -1,4 +1,5 @@
 import json
+from backend.modules.personalization.service import freeze
 from sqlalchemy import text
 from uuid import uuid5
 
@@ -94,15 +95,16 @@ class AnswerJobService:
               employment,recruitment,question_origin,experience_rule,experience_min_months,experience_max_months
               FROM (""" + EVIDENCE + """) e WHERE question_id=:q ORDER BY occurrence_id LIMIT 3"""),
               {"q": qid}).mappings()]
+            bundle_id, _ = freeze(c, 'answer', question['title'] if general else get_question(c, qid)['title'])
             jid = c.scalar(text("""INSERT INTO app.answer_generation_jobs
               (workspace_id,owner_user_id,question_id,question_version_id,model_config_id,config_version,
-               provider,model,client_request_id,payload_hash,preview_hash,prompt_version,retrieval_version,retrieval_preview_id,answer_mode,interview_context)
-              VALUES(:w,:u,:q,:v,:config,:cv,:provider,:model,:key,:hash,:preview,:prompt,:retrieval,:pid,:mode,CAST(:context AS jsonb)) RETURNING id"""),
+               provider,model,client_request_id,payload_hash,preview_hash,prompt_version,retrieval_version,retrieval_preview_id,answer_mode,interview_context,personalization_bundle_id)
+              VALUES(:w,:u,:q,:v,:config,:cv,:provider,:model,:key,:hash,:preview,:prompt,:retrieval,:pid,:mode,CAST(:context AS jsonb),:bundle) RETURNING id"""),
               {"w": who["workspace_id"], "u": who["user_id"], "q": qid, "v": inputs["question_version_id"],
                "config": config["id"], "cv": config["row_version"], "provider": config["provider"], "model": config["model"],
                "key": key, "hash": hashed, "preview": inputs["preview_hash"], "prompt": "answer_general_v4" if general else PROMPT_VERSION,
                "retrieval": inputs["retrieval_version"], "pid": payload.preview_id if fixed else None,
-               "mode": "general" if general else "grounded", "context": json.dumps(context, ensure_ascii=False, default=str)})
+               "mode": "general" if general else "grounded", "context": json.dumps(context, ensure_ascii=False, default=str), 'bundle': bundle_id})
             for source in inputs["sources"]:
                 c.execute(text("""INSERT INTO app.answer_job_sources(workspace_id,job_id,document_id,document_version_id)
                   VALUES(:w,:j,:document_id,:document_version_id)"""), {**source, "w": who["workspace_id"], "j": jid})

@@ -5,11 +5,11 @@ from backend.workers.concurrent import run_lanes
 
 class WorkerConcurrencyTests(unittest.TestCase):
     def test_independent_durable_lanes_can_make_progress_together(self):
-        barrier, lock = Barrier(2,timeout=2), Lock()
+        barrier, lock = Barrier(3,timeout=2), Lock()
         completed=[]
         def process():
             with lock:
-                if len(completed)>=2:
+                if len(completed)>=3:
                     raise KeyboardInterrupt()
             barrier.wait()
             with lock:
@@ -18,5 +18,5 @@ class WorkerConcurrencyTests(unittest.TestCase):
         def stop():
             raise KeyboardInterrupt()
         with self.assertRaises(KeyboardInterrupt):
-            run_lanes([process,process],stop)
-        self.assertEqual(len(completed),2)
+            run_lanes([process,process,process],stop)
+        self.assertEqual(len(completed),3)

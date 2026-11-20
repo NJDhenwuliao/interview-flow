@@ -43,6 +43,8 @@ class SourceSummary(BaseModel):
     version_no: int
     is_demo: bool
     source_type: Literal["manual", "upload", "authorized_api", "permitted_web"] = "manual"
+    source_platform: str | None = None
+    canonical_url: str | None = None
     status: Literal["saved"] = "saved"
 
 class SourceDetail(SourceSummary):

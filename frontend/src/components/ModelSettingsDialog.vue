@@ -24,8 +24,10 @@ function canClose() {
   return !dirty.value || window.confirm('模型配置尚未保存，关闭将丢弃草稿并清空未保存的密钥。是否继续？')
 }
 function close() {
-  if (canClose()) settings.hide()
+  if (canClose()) { settings.hide(); return true }
+  return false
 }
+defineExpose({requestClose:close})
 // Route changes also protect drafts; session expiry must always clear private forms.
 let openedBeforeNavigation = false
 const removeGuard = router.beforeEach(to => {

@@ -5,15 +5,18 @@ import { useModelSettingsStore } from '@/stores/modelSettings'
 
 type SettingsStore = ReturnType<typeof useModelSettingsStore>
 const settingsKey: InjectionKey<SettingsStore> = Symbol('model-settings')
+const openSettingsKey: InjectionKey<() => void> = Symbol('open-model-settings')
 
-export function provideModelSettings(settings: SettingsStore) {
+export function provideModelSettings(settings: SettingsStore, open?: () => void) {
   provide(settingsKey, settings)
+  if (open) provide(openSettingsKey, open)
 }
 
 export function useModelSettings() {
   const settings = inject(settingsKey, null)
+  const open = inject(openSettingsKey, null)
   const router = useRouter()
-  return () => settings ? settings.show() : void router.push('/settings')
+  return () => open ? open() : settings ? settings.show() : void router.push('/settings')
 }
 
 // Updating only the configuration list preserves the business page's unsaved work.

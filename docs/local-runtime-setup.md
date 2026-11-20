@@ -1,5 +1,9 @@
 # 本机实机测试：运行前配置
 
+最新部署：2026-11-16第22轮已升级 **0041_link_imports**（121表）。链接另运行 `backend.link_worker`，环境沿用原extraction worker；登录通过应用里的专用浏览器。备份与平台验收限制见[第22轮](iteration-22-link-imports.md)。下列0040及更早为历史记录。
+
+最新部署：2026-11-12第21轮已升级0040，语音配置/本机服务启动见[第21轮](iteration-21-realtime-voice.md)。新增媒体和runtime有一条组合启动命令；原API/Worker配置保留。以下0031等内容为历史记录，不能用于判断当前head。
+
 更新：2026-11-06。代码及业务库head均为 **0031_resume_asset_retention**（96张app表）。已备份完整解码、业务0028→0030→0031和重复upgrade，原93表原列摘要/RLS/窄权限核验通过；原密码/主密钥不变。API/三个Worker未重启，按原配置启动并刷新前端；个人信息先保存再建新训练，详见[第16轮交接](iteration-16-training-coaching-and-profile.md)。
 
 2026-10-12目录重构后，`backend.main:app` 和三个原Worker模块名继续兼容，原PyCharm配置可以直接重启使用。实现改为 `core/`、`infrastructure/`、`modules/`、`workers/` 和 `cli/`，详情见 [后端目录说明](backend-structure.md)。第15轮仅只读业务诊断，未改业务数据、密码、主密钥或上传位置；新增浏览器语音输入，修复答案截断与筛选超时，无新迁移。重启API/答案Worker并刷新前端，见[第15轮交接](iteration-15-filter-answer-and-voice.md)。
@@ -187,3 +191,6 @@ npm run dev:live
 ## 选词助手7B-1
 
 原四个Python模块重启即可，answer_worker现公平处理答案/面试/助手三类任务。供应商URL/模型/Key仍在页面模型设置；不增加第四Worker或新的环境Key。用户先按[7B验收](iteration-7b-study-assistant.md)检查选词、预览、草稿和最近讨论，再自行确认一次有费用的真实供应商请求。
+## 链接导入获取进程
+
+第22轮第一阶段需在原进程之外运行 `backend.link_worker`（工作目录项目根目录，`backend/.venv`解释器）；PyCharm环境沿用原extraction worker的 `WORKER_DB_PASSWORD`、`MODEL_ENCRYPTION_KEY` 与 `APP_DB_*`。无需配置平台URL/模型名/Cookie。数据库已迁移至0041，刷新页面后从“我的面经资料→录入面经→链接导入”进入。首次登录在专用本机浏览器完成，不是日常浏览器；当前仅本机部署。详见[第22轮交付](iteration-22-link-imports.md)。
