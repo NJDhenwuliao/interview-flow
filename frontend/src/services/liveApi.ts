@@ -17,6 +17,8 @@ export interface SourceSummary {
   version_no: number
   is_demo: boolean
   source_type?: 'manual' | 'upload' | 'authorized_api' | 'permitted_web'
+  source_platform?: string | null
+  canonical_url?: string | null
 }
 export interface SourceDetail extends SourceSummary { raw_text: string }
 export interface SourcePage {

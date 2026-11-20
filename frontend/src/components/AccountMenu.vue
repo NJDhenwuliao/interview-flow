@@ -2,8 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId } from 'vue'
 import AppIcon from './AppIcon.vue'
 
-defineProps<{ displayName: string; detail: string; canLogout?: boolean; loggingOut?: boolean; canProfile?: boolean }>()
-const emit = defineEmits<{ settings: []; logout: []; profile: [] }>()
+defineProps<{ displayName: string; detail: string; canLogout?: boolean; loggingOut?: boolean; canProfile?: boolean; canMemory?: boolean }>()
+const emit = defineEmits<{ settings: []; logout: []; profile: []; memory: [] }>()
 const expanded = ref(false)
 const root = ref<HTMLElement>()
 const trigger = ref<HTMLButtonElement>()
@@ -20,10 +20,11 @@ function close(restore = false) {
   expanded.value = false
   if (restore) trigger.value?.focus()
 }
-function choose(kind: 'settings' | 'logout' | 'profile') {
+function choose(kind: 'settings' | 'logout' | 'profile' | 'memory') {
   close(true)
   if (kind === 'settings') emit('settings')
   else if (kind === 'profile') emit('profile')
+  else if (kind === 'memory') emit('memory')
   else emit('logout')
 }
 function outside(event: PointerEvent) {
@@ -65,6 +66,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside))
       </div>
       <button role="menuitem" @click="choose('settings')"><AppIcon name="Settings2" /><span>模型设置<small>聊天模型与 Embedding 配置</small></span><AppIcon name="ChevronRight" :size="14" /></button>
       <button v-if="canProfile" role="menuitem" @click="choose('profile')"><AppIcon name="UserRound" /><span>个人信息<small>经验、技术栈、项目、开源与简历</small></span><AppIcon name="ChevronRight" :size="14" /></button>
+      <button v-if="canMemory" role="menuitem" @click="choose('memory')"><AppIcon name="Brain" /><span>长期记忆<small>查看、编辑和管理AI记住的内容</small></span><AppIcon name="ChevronRight" :size="14" /></button>
       <button v-if="canLogout" role="menuitem" class="account-logout" :disabled="loggingOut" @click="choose('logout')">
         <AppIcon name="LogOut" /><span>{{ loggingOut ? '正在退出…' : '退出登录' }}</span>
       </button>

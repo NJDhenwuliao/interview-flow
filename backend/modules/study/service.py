@@ -7,6 +7,7 @@ from backend.core.errors import ApiError
 from backend.modules.references.chunking import tokens, TOKENIZER_VERSION
 from backend.modules.references.service import digest, reference_detail
 from backend.modules.sources.service import lock_workspace
+from backend.modules.personalization.service import freeze
 
 ERRORS = {
     "AUTH_REQUIRED": (401, "请先登录"),
@@ -148,6 +149,8 @@ class StudyService:
             receipt = call(c, "SELECT app.study_write('preview',:id,CAST(:p AS jsonb),:key,:hash)",
                            {"id": tid, "p": json.dumps(value, ensure_ascii=False), "key": key,
                             "hash": digest(["preview", str(tid), {"request": original, **original}])})
+            bundle_id, _ = freeze(c, 'study', query_text)
+            c.execute(text('UPDATE app.study_previews SET personalization_bundle_id=:b WHERE id=:id'), {'b':bundle_id,'id':receipt['preview_id']})
             return {"receipt": receipt, "preview": self._preview(c, receipt["preview_id"])}
 
     def _preview(self, c, pid):

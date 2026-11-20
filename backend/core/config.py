@@ -20,6 +20,9 @@ class Settings:
     redis_db: int = 0
     redis_password: str | None = field(default=None, repr=False)
     model_encryption_key: str | None = field(default=None, repr=False)
+    livekit_url: str = ''
+    livekit_api_key: str | None = field(default=None, repr=False)
+    livekit_api_secret: str | None = field(default=None, repr=False)
     redis_tls: bool = False
     session_days: int = 14
     allowed_origins: tuple[str, ...] = (
@@ -64,6 +67,8 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> "Settings":
+        from backend.core.local_voice import local_voice_settings
+        voice = local_voice_settings()
         defaults = cls()
         environment = os.getenv("APP_ENV", "development")
         return cls(
@@ -78,6 +83,9 @@ class Settings:
             redis_db=int(os.getenv("REDIS_DB", "0")),
             redis_password=os.getenv("REDIS_PASSWORD"),
             model_encryption_key=os.getenv("MODEL_ENCRYPTION_KEY"),
+            livekit_url=os.getenv('LIVEKIT_URL', voice.get('LIVEKIT_URL','')),
+            livekit_api_key=os.getenv('LIVEKIT_API_KEY', voice.get('LIVEKIT_API_KEY')),
+            livekit_api_secret=os.getenv('LIVEKIT_API_SECRET', voice.get('LIVEKIT_API_SECRET')),
             upload_root=os.getenv("UPLOAD_ROOT", defaults.upload_root),
             redis_tls=os.getenv("REDIS_TLS", "false").lower() == "true",
             session_days=int(os.getenv("SESSION_DAYS", "14")),

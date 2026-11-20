@@ -114,7 +114,7 @@ class ExtractionContractTests(unittest.TestCase):
         gateway.call = Mock(return_value=('{"is_interview":true,"cases":[{"company":{"value":"A","evidence":"invented"}}]}', {}))
         with self.assertRaises(ApiError) as raised:
             gateway.extract({}, SOURCE)
-        self.assertEqual(raised.exception.code, "EXTRACTION_INVALID")
+        self.assertEqual(raised.exception.code, "EXTRACTION_INVALID_EVIDENCE")
 
     def test_signal_failure_is_disposable(self):
         signal = TaskSignal(Settings())

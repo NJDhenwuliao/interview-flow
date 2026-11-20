@@ -1,5 +1,13 @@
 # InterviewFlow：启动与验收
 
+当前部署：代码/业务库 **0042_evidence_practice**，复盘专项补练使用现有 API 和 `backend.answer_worker`，无需新变量或进程，详见[第28轮](../docs/iteration-28-evidence-practice.md)。链接导入仍另运行 `backend.link_worker`，见[第22轮](../docs/iteration-22-link-imports.md)。下列早期版本为历史状态。
+
+当前部署（2026-11-12第21轮）：代码/业务库 **0040_voice_partial_guard**，新增实时语音模拟面试、独立运行器和LiveKit媒体服务；原114表数据核对一致，119表RLS核验通过。本机初始化已完成，启动与语音设置见[第21轮说明](../docs/iteration-21-realtime-voice.md)。只做离线/本机RTC验证，真实云语音待用户验收；下列0038及以前为历史状态。
+
+当前部署（2026-11-10第20轮）：代码/本机业务库为 **0038_mock_learning_stream**，114表原数据摘要/备份解码/RLS核验通过。原answer_worker默认三路复盘，继续学习、记忆、实时问答独立执行；可选`--review-concurrency 1`至`4`。按原配置重启API和三个Worker并刷新前端即可，无需第4个Worker；不要重复迁移或自动重放失败任务。右侧流式学习、动态基础题与技术栈原文详见[第20轮](../docs/iteration-20-mock-learning-and-pacing.md)。下列0037及以前为历史状态。
+
+当前部署（2026-11-10）：代码及本机业务库已为 **0037_mock_recovery**（114张app表），备份解码/原数据摘要/RLS核验完成。模拟面试恢复、复盘重试权限与输出预算、简短自然提问已修复；按原配置启动API和三个Worker并刷新前端，旧失败任务需主动重试，无需重复迁移。实现及验证见[第19轮](../docs/iteration-19-mock-reliability.md)。以下更新日期较早的记录为历史状态。
+
 更新：2026-11-06。代码与本机5432业务库均为 **0031_resume_asset_retention**（96张app表）。十分制训练辅导、个人信息/简历提取及深度答案已编码并迁移；原93表数据摘要及RLS/窄权限核验通过。按原配置重启API和三个Worker、刷新前端即可；个人背景在创建新训练时冻结。未调用真实模型或改密码/主密钥。详见[第16轮交接](../docs/iteration-16-training-coaching-and-profile.md)。
 
 第15轮继续修复公司筛选超时、答案6000输出上限与Word入口，并接入浏览器语音转写。本轮没有schema变更或业务写入，版本保持0028；重启API/答案Worker、刷新前端即可。真实模型与麦克风由用户验收，详见[第15轮交接](../docs/iteration-15-filter-answer-and-voice.md)。
@@ -416,3 +424,16 @@ API与抽取Worker共享本地目录，默认项目根 `uploads/`。可在两者
 - 创建面试的岗位要求经验、实际经验均默认“年”，可分别切为“月”，如3年=36月；1.5年可用，分数月不可用，空值与0不同。
 
 完整输入契约、迁移边界、测试与业务部署记录见[本轮说明](../docs/iteration-8-import-model-experience.md)。真实OCR识别质量、速度和费用尚未实测。
+# 第18轮运行提示（2026-11-08）
+
+业务库已升级至`0036_memory_context_guards`。按原配置启动API与原三个Worker后刷新前端：侧栏“模拟面试”是新的动态问答，旧“题库训练”保留；账号菜单“长期记忆”可管理记忆和个性化设置。后台自动整理会使用已配置聊天模型，可能计费，可关闭自动记录。无需额外启动Worker进程，新任务由answer_worker处理。迁移/验证与实际限制见[第18轮交接](../docs/iteration-18-dynamic-interview-and-memory.md)。
+
+
+实时语音面试：新增独立 LiveKit 媒体服务与 Voice Runtime，配置、PyCharm 启动及验证范围见[第21轮交付说明](../docs/iteration-21-realtime-voice.md)。原文字模式仍只需原 API/Worker。
+## 面经链接导入进程（第22轮）
+
+数据库需升级到当前 head（链接导入自 `0041_link_imports` 起支持）。在启动原有 API/Worker 后，额外运行模块 `backend.link_worker`，工作目录为项目根目录，解释器使用 `backend/.venv`。PyCharm 环境沿用原 extraction worker 的 `WORKER_DB_PASSWORD`、`MODEL_ENCRYPTION_KEY` 和 `APP_DB_HOST/PORT/NAME`；不新增平台 API Key/URL，也不要求复制 Cookie。
+
+浏览器依赖为 requirements 中的 Playwright；Windows 有已安装 Edge 时使用其独立资料目录，否则安装 Chromium：`backend/.venv/Scripts/python.exe -m playwright install chromium`。点击“录入面经→链接导入”后后台获取，需登录时点击进度中的“连接平台并继续”。专用登录资料在已忽略提交的 `.local-link-browser/`，不使用日常浏览器 profile。
+
+本机也可在已配置 Worker 变量的终端运行 `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-links.ps1`。普通终端不会继承 PyCharm 的单个运行配置变量。当前是本机桌面方案，视频和远程用户桌面连接器尚未实现。验证、迁移与限制见[第22轮交付](../docs/iteration-22-link-imports.md)。

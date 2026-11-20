@@ -36,6 +36,8 @@ from backend.modules.retrieval.routes import retrieval_router
 from backend.modules.image_imports.routes import image_router
 from backend.infrastructure.storage.images import LocalImageStorage
 from backend.modules.image_imports.service import ImageImportService
+from backend.modules.link_imports.service import LinkImportService
+from backend.modules.link_imports.routes import link_router
 from backend.modules.interviews.routes import interview_router
 from backend.modules.interviews.service import InterviewService
 from backend.modules.learning.service import LearningService
@@ -44,6 +46,14 @@ from backend.modules.study.routes import study_router
 from backend.modules.study.service import StudyService
 from backend.modules.profile.service import ProfileService
 from backend.modules.profile.routes import profile_router
+from backend.modules.memory.routes import memory_router
+from backend.modules.memory.service import MemoryService
+from backend.modules.mock_interviews.routes import mock_interview_router
+from backend.modules.mock_interviews.service import MockInterviewService
+from backend.modules.practice.routes import practice_router
+from backend.modules.practice.service import PracticeService
+from backend.modules.voice_interviews.service import VoiceService
+from backend.modules.voice_interviews.routes import voice_router
 
 from backend.core.exception_handlers import register_exception_handlers
 from backend.core.health import health_router
@@ -78,6 +88,7 @@ def create_app(settings: Settings | None = None, *, database=None, limiter=None)
             application.state.sources = SourceService(db, storage)
             application.state.image_imports = ImageImportService(db, storage, signal)
             application.state.gateway = ModelGateway(KeyVault(config.model_encryption_key))
+            application.state.link_imports = LinkImportService(db, application.state.gateway.vault)
             application.state.models = ModelService(db, application.state.gateway)
             application.state.extractions = ExtractionService(db, signal)
             application.state.library = LibraryService(db)
@@ -93,6 +104,10 @@ def create_app(settings: Settings | None = None, *, database=None, limiter=None)
             application.state.learning = LearningService(db)
             application.state.study = StudyService(db, study_signal)
             application.state.profile = ProfileService(db, answer_signal)
+            application.state.memory = MemoryService(db)
+            application.state.practice = PracticeService(db, answer_signal)
+            application.state.mock_interviews = MockInterviewService(db, answer_signal, application.state.practice)
+            application.state.voice_interviews = VoiceService(db, application.state.gateway.vault, config, application.state.mock_interviews)
             yield
         finally:
             await to_thread.run_sync(db.close)
@@ -113,10 +128,15 @@ def create_app(settings: Settings | None = None, *, database=None, limiter=None)
     application.include_router(embedding_router(config))
     application.include_router(retrieval_router(config))
     application.include_router(image_router(config))
+    application.include_router(link_router(config))
     application.include_router(interview_router(config))
     application.include_router(learning_router(config))
     application.include_router(study_router(config))
     application.include_router(profile_router(config))
+    application.include_router(memory_router(config))
+    application.include_router(mock_interview_router(config))
+    application.include_router(practice_router(config))
+    application.include_router(voice_router(config))
     application.add_middleware(RequestGuard, settings=config)
     application.add_middleware(TrustedHostMiddleware, allowed_hosts=list(config.allowed_hosts))
 

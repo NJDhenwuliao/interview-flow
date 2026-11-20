@@ -211,7 +211,7 @@ class InterviewRuntime:
                     raise ValueError("Report citation outside frozen assessments")
                 return result
             call = self._model("report", "report:v1", {
-                "facts": summary, "assessments": [
+                "facts": summary, "learner_context": s.get('learner_context') or {}, "assessments": [
                     {k: (a[k][:500] if k == "rationale" else a.get(k))
                      for k in ("id", "dimension", "state", "score", "score_scale", "basis", "rationale", "uncertainty")} for a in assessments],
             }, ReportResult, 2500, validate)

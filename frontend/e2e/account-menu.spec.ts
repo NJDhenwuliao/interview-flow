@@ -8,6 +8,9 @@ async function stubApi(page: Page) {
   await page.route('**/api/v1/**', async route => {
     const path = new URL(route.request().url()).pathname
     const body = path.endsWith('/auth/me') ? user
+      : path.endsWith('/memory/settings') ? {revision:1,use_profile:true,use_memory:true,auto_record:true}
+      : path.endsWith('/memory/items') ? {items:[],next_cursor:null}
+      : path.endsWith('/memory/jobs') ? {items:[]}
       : path.endsWith('/profile') ? { data: {}, row_version: 0, latest_resume_id: null }
       : path.endsWith('/model-configs') || path.endsWith('/embedding-configs') ? []
         : path.endsWith('/image-imports') ? { items: [], page: 1, has_more: false }
@@ -35,6 +38,55 @@ test('personal information opens from account menu and keeps the business draft'
   await dialog.getByRole('button', { name: '关闭对话框', exact: true }).click()
   await expect(dialog).not.toBeVisible()
   await expect(page.getByLabel('正文（最多30000字符）')).toHaveValue('未保存的笔记')
+  expect(errors).toEqual([])
+})
+
+test('long term memory opens beside peer settings and keeps the page draft', async ({page})=>{
+  await stubApi(page)
+  await page.goto('/references')
+  await page.getByRole('button',{name:'添加参考资料',exact:true}).click()
+  await page.getByLabel('正文（最多30000字符）').fill('保留原业务草稿')
+  await page.getByRole('button',{name:`${user.display_name}，账号菜单`}).click()
+  await page.getByRole('menuitem',{name:/长期记忆/}).click()
+  const dialog=page.getByRole('dialog',{name:'长期记忆',exact:true})
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByRole('button',{name:'新增记忆',exact:true})).toBeEnabled()
+  await dialog.getByRole('button',{name:'关闭对话框',exact:true}).click()
+  await expect(page.getByLabel('正文（最多30000字符）')).toHaveValue('保留原业务草稿')
+})
+
+test('dynamic mock interview sends with Enter and shows coaching only after finish',async({page})=>{
+  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message))
+  let session={id:'mock-ui',role:'Java后端实习生',company:'',minutes:30,status:'waiting_user',row_version:1,turn_count:1,current_question_id:'q1' as string|null,current_job_id:null,elapsed_seconds:0,waiting_since:null,error_code:null,report_status:'not_requested',created_at:'2026-11-08T10:00:00Z',event_cursor:0,messages:[{id:'q1',sequence_no:1,role:'assistant',body:'请介绍你的项目。',action:'ask_new',topic:'项目实践',root_id:'q1',intent:'answer'}],draft:{body:'',question_id:'q1',row_version:0}}
+  await page.route('**/api/v1/**',async route=>{
+    const path=new URL(route.request().url()).pathname,method=route.request().method()
+    if(path.endsWith('/stream')){await route.fulfill({contentType:'text/event-stream',body:': heartbeat\n\n'});return}
+    let body:unknown
+    if(path.endsWith('/auth/me'))body=user
+    else if(path==='/api/v1/mock-interviews'&&method==='GET')body={items:[],next_cursor:null}
+    else if(path==='/api/v1/mock-interviews'&&method==='POST')body=session
+    else if(path.endsWith('/draft'))body={...route.request().postDataJSON(),row_version:1}
+    else if(path.endsWith('/messages')){
+      const input=route.request().postDataJSON();expect(input.body).toBe('我使用Redis缓存查询。')
+      session={...session,row_version:2,turn_count:2,current_question_id:'q2',messages:[...session.messages,{id:'a1',sequence_no:2,role:'user',body:input.body,action:'answer',topic:'项目实践',root_id:'q1',intent:'answer'},{id:'q2',sequence_no:3,role:'assistant',body:'缓存删除失败时，你会如何处理？',action:'follow_up',topic:'项目实践',root_id:'q1',intent:'answer'}]};body=session
+    }else if(path.endsWith('/finish')){session={...session,status:'ended',row_version:3,current_question_id:null};body=session}
+    else if(path.endsWith('/report'))body={status:'ready',score:7,limitations:'依据本场回答',competencies:[],reviews:[{root_id:'q1',job_id:'review',question:'请介绍你的项目。',topic:'项目实践',status:'succeeded',error_code:null,sources:[],result:{score:7,rationale:'需要补充失败处理',competencies:[],dimensions:[],evidence:[{message_id:'a1',quote:'我使用Redis缓存查询。'}],shortcomings:[{issue:'失效处理不完整',why:'可能读到旧数据',improvement:'补充可靠重试'}],improved_answer:'更新后删除缓存，并以重试和过期策略处理失败。',explanation:'',limitations:''}}]}
+    else if(path.endsWith('/mock-ui'))body=session
+    else throw new Error('Unexpected mock request '+path)
+    await route.fulfill({json:body})
+  })
+  await page.goto('/mock-interviews')
+  await page.getByLabel('目标岗位',{exact:true}).fill('Java后端实习生')
+  await page.getByRole('button',{name:'开始模拟面试',exact:true}).click()
+  await expect(page.getByText('请介绍你的项目。',{exact:true})).toBeVisible()
+  await expect(page.getByRole('heading',{name:/面试复盘/})).toHaveCount(0)
+  await page.getByRole('textbox',{name:'面试回答'}).fill('我使用Redis缓存查询。')
+  await page.getByRole('textbox',{name:'面试回答'}).press('Enter')
+  await expect(page.getByText('缓存删除失败时，你会如何处理？',{exact:true})).toBeVisible()
+  page.once('dialog',d=>d.accept())
+  await page.getByRole('button',{name:'结束并复盘'}).click()
+  await expect(page.getByRole('heading',{name:/面试复盘/})).toBeVisible()
+  await expect(page.getByText('更新后删除缓存，并以重试和过期策略处理失败。',{exact:true})).toBeVisible()
   expect(errors).toEqual([])
 })
 

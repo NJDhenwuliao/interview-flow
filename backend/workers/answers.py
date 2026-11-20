@@ -20,6 +20,8 @@ from backend.modules.study.runtime import process_one as process_study
 from backend.workers.concurrent import run_lanes
 from backend.workers.resume import process_one as process_resume
 from backend.infrastructure.storage.images import LocalImageStorage
+from backend.workers.coaching import process_one as process_coaching
+from backend.modules.personalization.service import INSTRUCTION
 
 logger = logging.getLogger("interviewflow.answers")
 
@@ -41,9 +43,9 @@ def process_one(engine, gateway):
             raise ValueError("Unknown answer prompt")
         prompt = PROMPTS_ROOT.joinpath(prompt_name+".txt").read_text(encoding="utf-8")
         content, usage = gateway.call(job, [
-            {"role": "system", "content": prompt+"\nJSON Schema:\n"+json.dumps(AnswerResult.model_json_schema(), ensure_ascii=False)},
+            {"role": "system", "content": prompt+INSTRUCTION+"\nJSON Schema:\n"+json.dumps(AnswerResult.model_json_schema(), ensure_ascii=False)},
             {"role": "user", "content": json.dumps({"question": job["title"], "evidence": evidence,
-                "interview_context": job.get("interview_context") or []}, ensure_ascii=False)},
+                "interview_context": job.get("interview_context") or [], "personalization": job.get("personalization") or {}}, ensure_ascii=False)},
         ], max_output_tokens=MAX_OUTPUT_TOKENS, timeout_seconds=150)
         answer = AnswerResult.model_validate_json(content, context={"general": general})
         validate_citations(answer, {e["label"] for e in evidence}, general=general)
@@ -74,6 +76,8 @@ def main():
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--answer-concurrency", type=int, choices=range(1,5), default=2,
                         help="Parallel reference-answer lanes (1–4), plus one assistant and one training lane")
+    parser.add_argument("--review-concurrency", type=int, choices=range(1,5), default=3,
+                        help="Parallel mock review lanes (1–4); learning, memory and live interview have independent lanes")
     args = parser.parse_args()
     config = Settings.from_env()
     password = os.getenv("WORKER_DB_PASSWORD")
@@ -91,7 +95,12 @@ def main():
     storage = LocalImageStorage(config.upload_root)
     processors = (lambda: process_resume(engine, gateway, storage) or process_one(engine, gateway),
                   lambda: process_interview(engine, gateway, embedding_gateway),
-                  lambda: process_study(engine, gateway))
+                  lambda: process_study(engine, gateway),
+                  lambda: process_coaching(engine, gateway, 'live'),
+                  lambda: process_coaching(engine, gateway, 'review'),
+                  lambda: process_coaching(engine, gateway, 'learning'),
+                  lambda: process_coaching(engine, gateway, 'memory'),
+                  lambda: process_coaching(engine, gateway, 'practice'))
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     try:
         verify_worker(engine)
@@ -100,16 +109,17 @@ def main():
             def wait_for_hint():
                 if not (signal.pending() or interview_signal.pending() or study_signal.pending()):
                     time.sleep(0.5)
-            run_lanes([processors[0]] * args.answer_concurrency + [processors[1], processors[2]], wait_for_hint)
+            run_lanes([processors[0]] * args.answer_concurrency + list(processors[1:4])
+                      + [processors[4]] * args.review_concurrency + list(processors[5:]), wait_for_hint)
             return
         while True:
             try:
                 worked = False
-                for offset in range(3):
-                    index = (priority + offset) % 3
+                for offset in range(len(processors)):
+                    index = (priority + offset) % len(processors)
                     if processors[index]():
                         worked = True
-                        priority = (index + 1) % 3
+                        priority = (index + 1) % len(processors)
                         break
             except Exception:
                 logger.error("answer_database_unavailable; no automatic model retry")

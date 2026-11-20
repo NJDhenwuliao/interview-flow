@@ -1,5 +1,15 @@
 # InterviewFlow 数据库运行说明
 
+> 当前 head 为 `0042_evidence_practice`（2026-11-18，123 表），原 121 表旧列摘要一致，备份、RLS、约束和权限已核验。无需重复运行迁移。专项补练见[第28轮](../docs/iteration-28-evidence-practice.md)，链接导入见[第22轮](../docs/iteration-22-link-imports.md)。下文早期版本为历史记录。
+
+> 2026-11-12第21轮当前head为 `0040_voice_partial_guard`，119表，原114表原列摘要一致、备份解码及RLS核验通过。新增受限语音角色与5张语音表，本机凭据配置完成。证据与启动见[第21轮](../docs/iteration-21-realtime-voice.md)。下文0038及以前为历史状态。
+
+> 2026-11-10第20轮当前head为`0038_mock_learning_stream`、114表。已备份完整解码、0037→0038和重复upgrade、原114表原列摘要及RLS/权限核验；新增学习进度受限RPC及分离任务通道，不触发模型或重放旧任务。用户停服务后助手未重启，按原配置启动即可。备份及边界见[第20轮](../docs/iteration-20-mock-learning-and-pacing.md)。下文0037及以前为历史记录。
+
+> 2026-11-10第19轮：当前代码/业务库为`0037_mock_recovery`、114张app表。0036→0037及重复upgrade、备份完整解码、114表原列摘要与RLS/约束/运行权限检查通过。仅新增/替换受限恢复和复盘重绑函数，无业务夹具或真实模型调用；API/三个Worker未自动启动。备份SHA与变更见[第19轮](../docs/iteration-19-mock-reliability.md)。下文0036及以前为历史记录。
+
+> 2026-11-08第18轮：当前代码与本机业务库为 `0036_memory_context_guards`（114张app表）。0032–0033新增长期记忆/上下文/任务与独立模拟面试18表，0034–0036完善个性化与来源/恢复守卫；0031→0035→0036均先备份完整解码、重复upgrade，原表原列摘要一致、全表RLS/约束与运行权限通过。新模拟面试和记忆由原answer_worker处理。API/三个Worker保持用户已停止状态，启动后刷新前端；无真实模型调用。详见[第18轮](../docs/iteration-18-dynamic-interview-and-memory.md)。下面0031及以前为历史记录。
+
 > 2026-11-06：代码与本机5432库均为 `0031_resume_asset_retention`（96张app表）。8项隔离SQL验证后，业务0028→0030→0031和重复upgrade通过；备份完整解码，原93表原列摘要不变，96表ENABLE/FORCE RLS、0未验证约束，窄权限核验通过。见[第16轮交接](../docs/iteration-16-training-coaching-and-profile.md)。原API/Worker未重启，密码/主密钥不变。
 
 2026-11-04用户已持续授权每轮迭代完成相应迁移。0026现已部署，无需再次执行补迁移脚本。维护工具保留备份/连接/版本守卫；显式指定PID选项仅可断开同库同用户无打开事务的pgAdmin空闲连接。管理员密码只通过本机窗口交互使用、进程结束恢复环境；未改运行密码或模型主密钥，未调用模型。
@@ -158,3 +168,7 @@ try {
 业务库迁移前归档 `.local-backups/InterviewFlow-before-0025-20261029-231744.dump`，SHA-256 `bee62364b39405e6fe84a3c19309c239257bbac800ec9e0572c08d6e3d3e347b`。归档完整解码后，隔离PostgreSQL及业务库均执行0023→0025和重复upgrade。业务审计前后93表原有列的行数及内容摘要一致，RLS全部ENABLE/FORCE，未验证约束为0。Worker未获得模型凭据表或学习正文的直接SELECT，学习窄任务函数权限保留。没有做真实归档恢复演练，也没有更改数据库运行密码或模型主密钥。
 
 迁移后API/Worker未由本轮重启或健康检查。隔离实例已停止，数据目录和审计文件保留。后续启动前确认进程状态，避免重复启动。
+
+
+第21轮实时语音迁移 `0039_realtime_voice`：新增5张强制RLS表和受限 `interviewflow_voice` 运行角色，原114表原列保留。迁移与本机账户初始化见[第21轮交付说明](../docs/iteration-21-realtime-voice.md)；语音账户不使用 API/Worker 密码，也不能直接读取模型或对话表。
+第22轮链接导入迁移 `0041_link_imports`：新增2张强制RLS表（共121表），Worker仅固定领取/心跳/完成函数，原模型凭据读取权限不扩大。2026-11-16已备份完整解码、0040→0041/重复upgrade、原119表原列摘要一致及RLS/约束/权限核验；业务已完成迁移，无需重跑补迁移脚本。备份与验收边界见[第22轮](../docs/iteration-22-link-imports.md)。

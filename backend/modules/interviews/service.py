@@ -10,6 +10,7 @@ from backend.modules.interviews.candidates import manifest
 from backend.modules.references.service import digest
 from backend.modules.sources.service import lock_workspace
 from backend.modules.profile.service import profile_context
+from backend.modules.personalization.service import freeze
 
 PUBLIC = """id,mode,status,row_version,question_limit,followup_limit,call_count,retry_count,
  report_status,end_reason,error_code,blocked_stage,current_item_id,plan_hash,plan_origin,rubric_version,
@@ -101,6 +102,7 @@ class InterviewService:
                 raise ApiError(422, "NOT_ENOUGH_QUESTIONS", "符合来源要求的题目不足，请减少主问题数或调整范围")
             if payload.strategy == "hybrid" and any(not r["index_id"] for r in frozen["references"]) and not payload.allow_keyword_fallback:
                 raise ApiError(409, "INDEX_NOT_READY", "所选资料尚未全部建立同空间索引")
+            bundle_id, _ = freeze(c, 'training', payload.target.role, grading=True)
             sid, profile, version = uuid4(), uuid4(), uuid4()
             c.execute(text("SET CONSTRAINTS ALL DEFERRED"))
             c.execute(text("""INSERT INTO app.target_profiles(id,workspace_id,owner_user_id,profile_kind,name,current_version_id)
@@ -114,13 +116,13 @@ class InterviewService:
                 "description": payload.target.description, "target": payload.target.model_dump_json()})
             c.execute(text("""INSERT INTO app.interview_sessions(id,workspace_id,owner_user_id,target_profile_version_id,
               settings,mode,question_limit,followup_limit,model_config_id,config_version,embedding_config_id,
-              embedding_config_version,client_request_id,request_hash,policy_version,rubric_version,learner_context)
-              VALUES(:id,:w,:u,:v,CAST(:settings AS jsonb),:mode,:n,:f,:m,:mv,:e,:ev,:key,:hash,'training_policy_v1','training_rubric_v2',CAST(:learner AS jsonb))"""), {
+              embedding_config_version,client_request_id,request_hash,policy_version,rubric_version,learner_context,personalization_bundle_id)
+              VALUES(:id,:w,:u,:v,CAST(:settings AS jsonb),:mode,:n,:f,:m,:mv,:e,:ev,:key,:hash,'training_policy_v1','training_rubric_v2',CAST(:learner AS jsonb),:bundle)"""), {
                 "id": sid, "w": who["workspace_id"], "u": who["user_id"], "v": version,
                 "settings": payload.model_dump_json(), "mode": payload.mode, "n": payload.question_limit,
                 "f": payload.followup_limit, "m": payload.model_config_id, "mv": payload.model_config_version,
                 "e": payload.embedding_config_id, "ev": payload.embedding_config_version, "key": key, "hash": hashed,
-                "learner": json.dumps(profile_context(c),ensure_ascii=False)})
+                "learner": '{}', 'bundle': bundle_id})
             for ordinal, candidate in enumerate(frozen["candidates"], 1):
                 cid = uuid4()
                 c.execute(text("""INSERT INTO app.interview_candidates(id,workspace_id,session_id,

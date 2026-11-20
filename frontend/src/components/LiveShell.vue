@@ -8,20 +8,34 @@ import { sessionTabId } from '@/services/sessionEvents'
 import AccountMenu from './AccountMenu.vue'
 import ModelSettingsDialog from './ModelSettingsDialog.vue'
 import PersonalProfileDialog from './PersonalProfileDialog.vue'
+import LongTermMemoryDialog from './LongTermMemoryDialog.vue'
 import { useModelSettingsStore } from '@/stores/modelSettings'
 import { provideModelSettings } from '@/composables/useModelSettings'
 const auth = useAuthStore()
 const modelSettings = useModelSettingsStore()
-provideModelSettings(modelSettings)
+provideModelSettings(modelSettings, () => showAccount('settings'))
 const route = useRoute()
 const router = useRouter()
 const menu = ref(false)
 const profileVisible = ref(false)
+const memoryVisible = ref(false)
+const profileDialog = ref<InstanceType<typeof PersonalProfileDialog>>()
+const memoryDialog = ref<InstanceType<typeof LongTermMemoryDialog>>()
+const settingsDialog = ref<InstanceType<typeof ModelSettingsDialog>>()
+function showAccount(kind: 'settings'|'profile'|'memory') {
+  if(profileVisible.value&&kind!=='profile'&&!profileDialog.value?.requestClose())return
+  if(memoryVisible.value&&kind!=='memory'&&!memoryDialog.value?.requestClose())return
+  if(modelSettings.visible&&kind!=='settings'&&!settingsDialog.value?.requestClose())return
+  if(kind==='settings')modelSettings.show()
+  else if(kind==='profile')profileVisible.value=true
+  else memoryVisible.value=true
+}
 const loggingOut = ref(false)
 const error = ref('')
 watch(() => auth.user?.id, () => {
   modelSettings.hide()
   profileVisible.value = false
+  memoryVisible.value = false
   menu.value = false
   error.value = ''
 }, { flush: 'sync' })
@@ -32,6 +46,7 @@ const items: { path: string; title: string; icon: string; planned?: boolean }[] 
   { path: '/explore', title: '个人题库', icon: 'BookOpen' },
   { path: '/references', title: '参考资料', icon: 'FileText' },
   { path: '/training', title: '题库训练', icon: 'UsersRound' },
+  { path: '/mock-interviews', title: '模拟面试', icon: 'MessagesSquare' },
   { path: '/learning', title: '学习中心', icon: 'ChartNoAxesCombined' },
 ]
 let channel: BroadcastChannel | null = null
@@ -92,13 +107,14 @@ onBeforeUnmount(() => {
         <div class="breadcrumbs"><button class="icon-button mobile-menu" aria-label="打开导航" @click="menu = true"><AppIcon name="Menu" /></button><span>个人空间</span><AppIcon name="ChevronRight" :size="14" /><strong>{{ route.meta.title }}</strong><span class="tag green">已连接后端</span></div>
         <div class="header-actions">
           <RouterLink to="/materials?import=1" class="button primary compact"><AppIcon name="Plus" :size="16" />录入面经</RouterLink>
-          <AccountMenu :key="auth.user.id" :display-name="auth.user.display_name" detail="个人空间 · 仅自己可见" can-logout can-profile :logging-out="loggingOut" @settings="modelSettings.show" @profile="profileVisible=true" @logout="logout" />
+          <AccountMenu :key="auth.user.id" :display-name="auth.user.display_name" detail="个人空间 · 仅自己可见" can-logout can-profile can-memory :logging-out="loggingOut" @settings="showAccount('settings')" @profile="showAccount('profile')" @memory="showAccount('memory')" @logout="logout" />
         </div>
       </header>
       <main id="main-content"><p v-if="error" class="logout-error error-text" role="alert">{{ error }}</p><RouterView :key="auth.user.id + ':' + route.path" /></main>
     </div>
-    <ModelSettingsDialog v-if="modelSettings.visible" :key="auth.user.id" />
-    <PersonalProfileDialog v-if="profileVisible" :key="auth.user.id" @close="profileVisible=false" />
+    <ModelSettingsDialog v-if="modelSettings.visible" ref="settingsDialog" :key="auth.user.id" />
+    <PersonalProfileDialog v-if="profileVisible" ref="profileDialog" :key="auth.user.id" @close="profileVisible=false" />
+    <LongTermMemoryDialog v-if="memoryVisible" ref="memoryDialog" :key="auth.user.id" @close="memoryVisible=false" />
   </div>
 </template>
 <style scoped>

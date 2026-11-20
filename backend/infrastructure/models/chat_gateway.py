@@ -10,7 +10,7 @@ import httpx
 from pydantic import ValidationError
 
 from backend.core.errors import ApiError
-from backend.modules.extraction.schemas import ExtractionResult, validate_evidence
+from backend.modules.extraction.schemas import ExtractionResult
 from backend.infrastructure.models.openai_compatible import endpoint, pinned_request
 
 ENDPOINT = "https://api.deepseek.com/chat/completions"
@@ -105,7 +105,7 @@ class ModelGateway:
                     streaming = bool(on_delta) and 'application/json' not in response.headers.get('content-type', '')
                     if streaming:
                         content_parts, usage, finish_reason, content_bytes = [], {}, None, 0
-                        for line in stream_lines(response, started, 15 if probe else (150 if on_delta else timeout_seconds)):
+                        for line in stream_lines(response, started, 15 if probe else timeout_seconds):
                             if not line.startswith("data:"):
                                 continue
                             data = line[5:].strip()
@@ -180,10 +180,15 @@ class ModelGateway:
                 # Some compatible services return JSON despite stream=true.
                 on_delta(content)
             return content, measured
-        except httpx.TimeoutException:
-            raise ApiError(504, "MODEL_OUTCOME_UNKNOWN", "模型请求超时，可能已计费；不会自动重试") from None
+        except httpx.TimeoutException as exc:
+            failure = ApiError(504, "MODEL_OUTCOME_UNKNOWN", "模型请求超时，可能已计费；不会自动重试")
+            phase = 'connect_timeout' if isinstance(exc,httpx.ConnectTimeout) else ('read_timeout' if isinstance(exc,httpx.ReadTimeout) else 'transport_timeout')
+            failure.usage = {**measured,'failure_kind':phase,'latency_ms':int((time.monotonic()-started)*1000)}
+            raise failure from None
         except httpx.HTTPError:
-            raise ApiError(502, "MODEL_OUTCOME_UNKNOWN", "模型连接中断，结果未知；不会自动重试") from None
+            failure = ApiError(502, "MODEL_OUTCOME_UNKNOWN", "模型连接中断，结果未知；不会自动重试")
+            failure.usage = {**measured,'failure_kind':'connection_interrupted','latency_ms':int((time.monotonic()-started)*1000)}
+            raise failure from None
         except (ValueError, KeyError, IndexError, TypeError, AttributeError):
             failure = ApiError(502, "MODEL_INVALID_RESPONSE", "模型返回格式不符合要求")
             failure.usage = measured
@@ -278,15 +283,11 @@ class ModelGateway:
         return result, usage
 
     def extract(self, config, source: str):
+        from backend.modules.extraction.responses import parse_extraction
         prompt = PROMPTS_ROOT.joinpath("extraction_v1.txt").read_text(encoding="utf-8")
         content, usage = self.call(config, [
             {"role": "system", "content": prompt + "\nJSON Schema:\n" + json.dumps(
                 ExtractionResult.model_json_schema(), ensure_ascii=False)},
             {"role": "user", "content": json.dumps({"source_text": source}, ensure_ascii=False)},
         ])
-        try:
-            result = ExtractionResult.model_validate_json(content)
-            validate_evidence(result, source)
-        except ValueError:
-            raise ApiError(502, "EXTRACTION_INVALID", "抽取结构或证据校验失败；请检查原文后主动重试") from None
-        return result, usage
+        return parse_extraction(content, source, usage)

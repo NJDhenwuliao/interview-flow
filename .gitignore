@@ -33,3 +33,7 @@ playwright-report/
 *.sqlite3
 uploads/
 .test-pg-*/
+.local-tools/
+voice_runtime/.venv/
+# Dedicated browser authentication profiles; never commit cookies or browsing state.
+.local-link-browser/

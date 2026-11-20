@@ -7,7 +7,7 @@ class PersonalData(InputModel):
     age: int | None = Field(default=None, ge=14, le=100)
     work_months: int | None = Field(default=None, ge=0, le=720)
     education: str = Field(default="", max_length=600)
-    technical_stack: str = Field(default="", max_length=1500)
+    technical_stack: str = Field(default="", max_length=4000)
     work_experience: str = Field(default="", max_length=2200)
     internships: str = Field(default="", max_length=2200)
     projects: str = Field(default="", max_length=3000)
@@ -25,7 +25,7 @@ class PersonalData(InputModel):
     def training_context(self):
         # Age and contact details do not help technical assessment. Bound the
         # rest to keep grading focused and make outbound scope understandable.
-        limits = {"education": 300, "technical_stack": 1200, "work_experience": 1400,
+        limits = {"education": 300, "technical_stack": 4000, "work_experience": 1400,
                   "internships": 1400, "projects": 2000, "open_source": 1400, "learning_goals": 600}
         return {"work_months": self.work_months, **{name: getattr(self, name)[:limit] for name, limit in limits.items()}}
 

@@ -8,6 +8,7 @@ from sqlalchemy import text
 
 from backend.core.errors import ApiError
 from backend.modules.study.schemas import StudyResult
+from backend.modules.personalization.service import INSTRUCTION
 
 logger = logging.getLogger("interviewflow.study")
 
@@ -189,8 +190,8 @@ def process_one(engine, gateway):
         prompt_name = "study_v2.txt" if request.get("prompt_version") == "study_v2" else "study_v1.txt"
         prompt = PROMPTS_ROOT.joinpath(prompt_name).read_text(encoding="utf-8")
         content, usage = gateway.call(request, [
-            {"role": "system", "content": prompt + "\nJSON Schema:\n" + json.dumps(StudyResult.model_json_schema(), ensure_ascii=False)},
-            {"role": "user", "content": json.dumps(request["context"], ensure_ascii=False)},
+            {"role": "system", "content": prompt + INSTRUCTION + "\nJSON Schema:\n" + json.dumps(StudyResult.model_json_schema(), ensure_ascii=False)},
+            {"role": "user", "content": json.dumps({**request["context"], 'personalization': request.get('personalization') or {}}, ensure_ascii=False)},
         ], max_output_tokens=4000, on_delta=publish_delta, on_reasoning_summary=publish_summary)
         response = StudyResult.model_validate_json(content)
         response.validate_evidence(request["mode"], {e["label"] for e in request["context"]["evidence"]})

@@ -14,7 +14,7 @@ const dirty = computed(() => ready.value && JSON.stringify(data.value) !== basel
 const running = computed(() => !!job.value && ['queued','running'].includes(job.value.status))
 const fields: { key: keyof Omit<PersonalData,'age'|'work_months'>; label:string; max:number; placeholder:string }[] = [
   {key:'education',label:'教育背景',max:600,placeholder:'学历、专业、相关课程（可选）'},
-  {key:'technical_stack',label:'个人技术栈',max:1500,placeholder:'熟悉的语言、框架、数据库与工具，以及熟悉程度'},
+  {key:'technical_stack',label:'个人技术栈（保留原文）',max:4000,placeholder:'直接粘贴简历中的技术栈原文，保留了解、熟悉、掌握等程度，以及具体使用范围和细节；无需归纳'},
   {key:'work_experience',label:'工作经历',max:2200,placeholder:'时间、岗位、职责与实际成果'},
   {key:'internships',label:'实习经历',max:2200,placeholder:'实习岗位、使用技术、具体贡献'},
   {key:'projects',label:'项目经历',max:3000,placeholder:'项目背景、你的职责、技术方案、遇到的问题与实际成果'},
@@ -76,7 +76,8 @@ function apply() {
   if(incoming.work_months!=null)data.value.work_months=incoming.work_months
   notice.value='识别结果已填入草稿，请逐项核对后点击保存。'
 }
-function close() {if(!busy.value&&(!dirty.value||confirm('个人信息尚未保存，关闭将丢弃草稿。继续？')))emit('close')}
+function close() {if(!busy.value&&(!dirty.value||confirm('个人信息尚未保存，关闭将丢弃草稿。继续？'))){emit('close');return true}return false}
+defineExpose({requestClose:close})
 const removeGuard=router.beforeEach(to=>to.path==='/login'||(!busy.value&&(!dirty.value||confirm('个人信息尚未保存，离开会丢弃草稿。继续？'))))
 const removeAfter=router.afterEach((_to,_from,failure)=>{if(!failure)emit('close')})
 function unload(e:BeforeUnloadEvent){if(dirty.value||busy.value){e.preventDefault();e.returnValue=''}}
@@ -85,7 +86,7 @@ onBeforeUnmount(()=>{alive=false;clearTimeout(timer);removeGuard();removeAfter()
 </script>
 <template>
   <AppDialog open wide title="个人信息" @close="close">
-    <p class="muted">资料仅自己可见。新训练会使用工作经验、技术栈和经历摘要，结合当次岗位要求给出针对性反馈；年龄不参与技术评分，也不发送给评分模型。</p>
+    <p class="muted">资料仅自己可见。学习助手、参考答案和面试会按场景使用相关背景，让讲解与提问更适合你；年龄不参与技术评分，也不发送给评分模型。可在“长期记忆”中设置是否使用个人背景，以及是否允许模型在后台整理新对话（可能计费）。</p>
     <p v-if="error" class="error-text" role="alert">{{error}}</p><p v-if="notice" class="notice" role="status">{{notice}}</p>
     <section class="resume-import"><h3>从简历图片填写</h3>
       <p>上传后使用已配置的图片识别模型读取，再由聊天模型整理。最多4张、每张10 MiB；简历图片和识别文字会发送给对应供应商，最多4次识别+1次整理，可能产生费用。</p>

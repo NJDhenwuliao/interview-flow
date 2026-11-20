@@ -39,6 +39,19 @@ export const jobLabels: Record<Job['status'], string> = {
   approved: '已入库', failed: '失败', rejected: '已拒绝', cancelled: '已取消',
   withdrawn: '已撤回发布',
 }
+export function extractionErrorMessage(code: string): string {
+  return ({
+    EXTRACTION_INVALID: '旧任务未记录具体校验类别，无法区分JSON、字段或证据错误。原文和已识别图片文字保留，可直接重新整理文字，无需再次获取图片或OCR。',
+    EXTRACTION_INVALID_JSON: '模型未返回完整有效的JSON。已兼容完整JSON代码块；说明文字、不完整JSON或多个对象仍不接受。',
+    EXTRACTION_INVALID_FIELDS: '模型返回的字段或取值不符合整理格式，例如缺少必填项、无效分类或超出数量/长度限制。',
+    EXTRACTION_INVALID_EVIDENCE: '模型引用不在原文中、定位有歧义或不符合引用要求。已兼容可唯一定位的空白/换行差异，不能接受改写或虚构的证据。',
+    MODEL_OUTPUT_TRUNCATED: '模型达到输出上限，整理结果未完成。请调整模型或缩小单次原文范围后主动重试。',
+    MODEL_OUTCOME_UNKNOWN: '请求超时、断连或处理进程中断，结果未知，可能已经计费。系统不会自动重试。',
+    MODEL_AUTH_FAILED: '模型服务拒绝授权，请检查密钥、模型权限及账户状态。',
+    MODEL_RATE_LIMITED: '模型服务限制了请求频率或额度，请稍后处理或检查额度。',
+    SOURCE_OR_CONFIG_CHANGED: '原文或模型配置在任务开始前发生变化，请查看当前来源后重新整理。',
+  } as Record<string, string>)[code] || '整理未完成，请核对来源与模型配置后处理。'
+}
 export const extractionApi = {
   setDefault: (model: ModelConfig) => request<{ id: string; row_version: number; is_default: boolean }>(`/model-configs/${model.id}/default`, { method: 'POST', body: { row_version: model.row_version } }),
   models: async () => (await request<ModelConfig[]>('/model-configs')).filter(m => !m.purpose || m.purpose === 'chat'),
